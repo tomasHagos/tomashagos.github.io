@@ -30,7 +30,7 @@ export async function enhance(c){
   const stages = [
     () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
     ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
-    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => glow(c),
+    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => glow(c),
   ];
   for (const stage of stages){
     await idle();
@@ -348,6 +348,93 @@ function trees(c){
     }, undefined, () => ok())));
   });
   return Promise.all(done).then(() => c.touch(true));
+}
+
+/* ---------- the town Christmas tree: a real-looking fir ----------
+   Replaces the stacked cones with a trunk, a dark inner core and about two
+   hundred drooping branch sprays (see-through needle cards, crossed in pairs
+   so each branch has some depth), hung with shiny baubles. The star becomes a
+   proper five-pointed one, and the presents get ribbons and bows. */
+function christmasTree(c){
+  const T = c.xmasTree; if (!T) return;
+  const R = rng(1225), { cx, cz } = T, mobile = c.mobile && !c.force;
+  const RAD = y => 52 * (1 - y / 160) + 7;              // matches where the tree's bulbs already hang
+  /* needle spray picture: a twig running left to right, side shoots, short needles */
+  const W = mobile ? 256 : 512, cv = document.createElement('canvas'); cv.width = W; cv.height = W / 2;
+  const g = cv.getContext('2d'); g.scale(W / 512, W / 512); g.lineCap = 'round';
+  const GREENS = ['#173f22', '#1c4a28', '#21552d', '#2a6235', '#2f6c3a'];
+  const twig = (x0, y0, ang, len, w, depth) => {
+    const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
+    g.strokeStyle = '#4a3423'; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    const n = len / 2.2;
+    for (let i = 0; i < n; i++){
+      const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, nl = (depth ? 9 : 13) * (1 - t * .45);
+      for (const side of [-1, 1]){
+        const a = ang + side * (.75 + R() * .35);
+        g.strokeStyle = t > .82 ? '#3f8048' : GREENS[(R() * 5) | 0];   // lighter new growth at the tips
+        g.lineWidth = 1.7; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * nl, y + Math.sin(a) * nl); g.stroke();
+      }
+    }
+    if (depth < 2) for (let i = 1; i < 6; i++){
+      const t = i / 6.5;
+      for (const side of [-1, 1]) twig(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, ang + side * (.55 + R() * .25), len * (.42 - t * .25), w * .55, depth + 1);
+    }
+  };
+  twig(4, 128, 0, 500, 4.5, 0);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  /* branches: tiers of crossed card pairs, drooping a little, normals pointing outwards */
+  const pos = [], nor = [], uv = [], col = [], v = new THREE.Vector3(), q = new THREE.Quaternion();
+  const TIERS = mobile ? 15 : 22;
+  for (let ti = 0; ti < TIERS; ti++){
+    const y = 16 + ti * (146 / (TIERS - 1)), rad = RAD(y), n = Math.max(5, Math.round(rad * (mobile ? .3 : .42))), off = R() * 6.283;
+    for (let b = 0; b < n; b++){
+      const a = off + b / n * 6.283 + (R() - .5) * .25, L = rad * (1.02 + R() * .12) - 1, Wd = Math.max(5, L * .42), droop = .22 + R() * .18 + y / 160 * -.12;
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), nOut = new THREE.Vector3(Math.cos(a), .55, Math.sin(a)).normalize();
+      const shade = .62 + .45 * (ti / TIERS) + (R() - .5) * .08;
+      for (const roll of [0, Math.PI / 2]){
+        // card in its own frame: x along the branch (0..L), z across (±Wd/2); then roll, droop, turn
+        const P = [[0, -Wd / 2], [L, -Wd / 2], [L, Wd / 2], [0, Wd / 2]].map(([x, z]) => v.set(x, 0, z).applyEuler(new THREE.Euler(roll, 0, 0)).applyAxisAngle(new THREE.Vector3(0, 0, 1), -droop).applyAxisAngle(new THREE.Vector3(0, 1, 0), -a).add(new THREE.Vector3(cx + dir.x * 2.5, y, cz + dir.z * 2.5)).toArray());
+        const U = [[0, 0], [1, 0], [1, 1], [0, 1]];
+        for (const order of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) for (const j of order){ pos.push(...P[j]); nor.push(nOut.x, nOut.y, nOut.z); uv.push(...U[j]); col.push(shade, shade, shade); }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const needles = new THREE.MeshStandardMaterial({ map: tex, alphaTest: .35, vertexColors: true, roughness: .85, envMapIntensity: .3 });
+  const branches = new THREE.Mesh(geo, needles); branches.castShadow = branches.receiveShadow = true;
+  const group = new THREE.Group(); group.add(branches);
+  // dark inner core (so you don't see through to the other side) and the trunk
+  const core = new THREE.Mesh(new THREE.ConeGeometry(RAD(14) * .55, 150, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0x0d2414, roughness: 1, side: THREE.DoubleSide }));
+  core.position.set(cx, 14 + 75, cz); group.add(core);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 5.5, 160, 10), c.trunks.material); trunk.position.set(cx, 80, cz); trunk.castShadow = true; group.add(trunk);
+  /* baubles, hanging just under the branch ends */
+  const N = mobile ? 40 : 70, baub = new THREE.InstancedMesh(new THREE.SphereGeometry(2.6, 14, 10), c.reflect(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .85, roughness: .18 })), N);
+  const BC = [0xc8102e, 0xd4a017, 0xc0c4c8, 0x1f4fa8, 0x9e1b32, 0xe5b93c].map(h => new THREE.Color(h)), o = new THREE.Object3D();
+  for (let i = 0; i < N; i++){
+    const y = 22 + R() * 125, a = R() * 6.283, r = RAD(y) * (.78 + R() * .14);
+    o.position.set(cx + Math.cos(a) * r, y - 3, cz + Math.sin(a) * r); o.scale.setScalar(.7 + R() * .6); o.updateMatrix(); baub.setMatrixAt(i, o.matrix); baub.setColorAt(i, BC[i % BC.length]);
+  }
+  baub.castShadow = true; group.add(baub);
+  /* five-pointed star, slowly turning */
+  const sh = new THREE.Shape();
+  for (let i = 0; i < 10; i++){ const r = i % 2 ? 4.2 : 10.5, a = i / 10 * 6.283 + Math.PI / 2; sh[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+  const sg = new THREE.ExtrudeGeometry(sh, { depth: 2.4, bevelEnabled: true, bevelThickness: 1, bevelSize: .8, bevelSegments: 1 }); sg.center();
+  const star = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xffd65a, emissive: 0xffb000, emissiveIntensity: .9, metalness: .4, roughness: .3 }));
+  star.position.set(cx, 166, cz); group.add(star);
+  if (!c.M.reduceMotion) c.HOOKS.update.push(dt => { star.rotation.y += dt * .6; });
+  /* presents: ribbon both ways round, and a bow */
+  const RIB = [0xf4e3b0, 0xffffff, 0xc8102e, 0xf4e3b0];
+  T.presents.forEach((p, i) => {
+    const k = solid(RIB[i % RIB.length]), x = p.position.x, z = p.position.z;
+    [[18.6, 16.6, 3.2], [3.2, 16.6, 18.6]].forEach(([w, h, d]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), k); m.position.set(x, 8, z); group.add(m); });
+    [-1, 1].forEach(s => { const t = new THREE.Mesh(new THREE.TorusGeometry(2.8, .9, 6, 12), k); t.position.set(x + s * 2.6, 18, z); t.rotation.set(0, Math.PI / 2, s * .5); group.add(t); });
+  });
+  function solid(h){ return new THREE.MeshStandardMaterial({ color: h, roughness: .55 }); }
+  T.cones.forEach(m => { m.visible = false; }); T.star.visible = false;
+  c.xmas.add(group);
+  c.touch(true);
 }
 
 /* ---------- night glow around lamps, windows and Christmas lights ----------
