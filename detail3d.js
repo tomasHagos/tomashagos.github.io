@@ -30,7 +30,7 @@ export async function enhance(c){
   const stages = [
     () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
     ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
-    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => glow(c),
+    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => lighting(c), () => post(c),
   ];
   for (const stage of stages){
     await idle();
@@ -437,34 +437,100 @@ function christmasTree(c){
   c.touch(true);
 }
 
-/* ---------- night glow around lamps, windows and Christmas lights ----------
-   Costs a few extra full-screen passes, so it only runs after dark, and it
-   switches itself off if the device can't keep a smooth frame rate with it. */
-async function glow(c){
+/* ---------- daylight from a real sky ----------
+   A photographed sky (Poly Haven "kloofendal_48d_partly_cloudy", CC0; 512x256,
+   stored as an RGBE PNG, ~300 KB) does two jobs:
+   - its overall light becomes the town's fill light (a light probe), so walls
+     facing open sky are cooler and brighter, walls facing the ground warmer and
+     darker, the way they are outdoors; the flat sky/ground fill is turned down;
+   - shiny things (glass, car paint, water) reflect it instead of a plain gradient.
+   Plus a light haze, so the far edge of town fades into the sky. */
+async function lighting(c){
+  const { scene, renderer, hemi } = c;
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = 'assets/sky/sky_rgbe.png'; });
+  const Wd = img.width, Ht = img.height, cv = document.createElement('canvas'); cv.width = Wd; cv.height = Ht;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, Wd, Ht).data, rgb = new Float32Array(Wd * Ht * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4, j += 3){ const f = Math.pow(2, px[i + 3] - 136); rgb[j] = px[i] * f; rgb[j + 1] = px[i + 1] * f; rgb[j + 2] = px[i + 2] * f; }
+  // reflections: half-float equirect -> prefiltered environment
+  const half = new Uint16Array(Wd * Ht * 4);
+  for (let p = 0; p < Wd * Ht; p++){ const r = (Ht - 1 - Math.floor(p / Wd)) * Wd + p % Wd;   // flip rows: texture rows run bottom-up
+    half[r * 4] = THREE.DataUtils.toHalfFloat(rgb[p * 3]); half[r * 4 + 1] = THREE.DataUtils.toHalfFloat(rgb[p * 3 + 1]); half[r * 4 + 2] = THREE.DataUtils.toHalfFloat(rgb[p * 3 + 2]); half[r * 4 + 3] = 15360; }
+  const eq = new THREE.DataTexture(half, Wd, Ht, THREE.RGBAFormat, THREE.HalfFloatType);
+  eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.LinearSRGBColorSpace; eq.magFilter = eq.minFilter = THREE.LinearFilter; eq.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(renderer), env = pmrem.fromEquirectangular(eq).texture; pmrem.dispose(); eq.dispose();
+  const seen = new Set();
+  scene.traverse(o => { const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; ms.forEach(m => { if (m.envMap === c.ENV && !seen.has(m)){ seen.add(m); m.envMap = env; } }); });
+  // fill light: project the sky onto 9 spherical-harmonic terms
+  const sh = new THREE.SphericalHarmonics3(), basis = new Array(9).fill(0), dir = new THREE.Vector3(), col = new THREE.Color(); let wsum = 0;
+  for (let y = 0; y < Ht; y += 2) for (let x = 0; x < Wd; x += 2){
+    const lat = (.5 - (y + .5) / Ht) * Math.PI, phi = ((x + .5) / Wd - .5) * 2 * Math.PI, w = Math.cos(lat);
+    dir.set(Math.cos(lat) * Math.cos(phi), Math.sin(lat), Math.cos(lat) * Math.sin(phi));
+    THREE.SphericalHarmonics3.getBasisAt(dir, basis);
+    const j = (y * Wd + x) * 3; col.setRGB(Math.min(rgb[j], 8), Math.min(rgb[j + 1], 8), Math.min(rgb[j + 2], 8));
+    for (let k = 0; k < 9; k++){ sh.coefficients[k].x += col.r * basis[k] * w; sh.coefficients[k].y += col.g * basis[k] * w; sh.coefficients[k].z += col.b * basis[k] * w; }
+    wsum += w;
+  }
+  sh.scale(4 * Math.PI / wsum);
+  const probe = new THREE.LightProbe(sh, 0); scene.add(probe);
+  const K = 1.35;
+  const daylight = (lit, day) => { day = Math.max(0, day); probe.intensity = K * Math.pow(day, 1.5); hemi.intensity *= 1 - .72 * day; };
+  daylight(c.lit(), c.day()); c.HOOKS.night.push(daylight);
+  // haze
+  const haze = () => { if (scene.fog){ scene.fog.near = 1250; scene.fog.far = 5400; } };
+  haze(); c.HOOKS.snow.push(haze);
+  c.touch();
+}
+
+/* ---------- post-processing: soft contact shadows by day, glow at night ----------
+   Ambient occlusion (GTAO) darkens creases and corners: where walls meet the
+   ground, under eaves, between buildings. It is the single biggest step towards
+   a photographic look, but it costs an extra pass over the scene, so it runs at
+   half resolution, on computers only, and switches itself off if the frame rate
+   drops below ~30 fps. The night glow (bloom) works as before and is the second
+   thing dropped on a slow device. */
+async function post(c){
   const { renderer, scene, camera, HOOKS } = c;
-  const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = await import('three/addons/postprocessing/bloom.min.js');
+  const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, GTAOPass } = await import('three/addons/postprocessing/post.min.js');
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  let ao = null;
+  if (!c.mobile || c.force){
+    ao = new GTAOPass(scene, camera, size.x >> 1, size.y >> 1, undefined,
+      { radius: 30, distanceExponent: 1, thickness: 16, scale: 2.2, samples: 12, distanceFallOff: 1, screenSpaceRadius: false },
+      { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+    ao.blendIntensity = 1;
+    const setSize = ao.setSize.bind(ao); ao.setSize = (w, h) => setSize(w >> 1, h >> 1);   // half resolution
+    // leaf cards, sprites and see-through decals would cast square smudges: leave them out of the AO pass
+    const base = ao._overrideVisibility.bind(ao);
+    ao._overrideVisibility = () => { base(); scene.traverse(o => { if (o.visible && (o.isSprite || (o.material && (o.material.alphaTest > 0 || o.material.transparent)))){ o.visible = false; ao._visibilityCache.push(o); } }); };
+    composer.addPass(ao);
+    if (window.Portfolio3D) window.Portfolio3D.ao = ao;      // handy for checking it from the console
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), .4, .45, 1.02);
-  composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new OutputPass());
-  let enabled = true, frames = 0, total = 0;
+  composer.addPass(bloom); composer.addPass(new OutputPass());
   const bright = on => {                          // lights go brighter than white so the glow has something to pick up
     c.xmasBulbs.forEach(m => m.material.color.setScalar(on ? 2.6 : 1));
     c.lampHeads.material.color.setHex(0xffe6a8).multiplyScalar(on ? 1.8 : 1);
   };
-  HOOKS.resize = () => { if (!enabled) return; renderer.getDrawingBufferSize(size); composer.setSize(size.x, size.y); };
-  let wasOn = false;
+  HOOKS.resize = () => { renderer.getDrawingBufferSize(size); composer.setSize(size.x, size.y); };
+  let glowOn = true, wasGlow = false, frames = 0, total = 0;
   HOOKS.render = dt => {
-    const lit = c.lit(), on = enabled && lit > .05;
-    if (on !== wasOn){ wasOn = on; bright(on); }
-    if (!on) return renderer.render(scene, camera);
-    bloom.strength = .42 * lit;
+    const lit = c.lit(), g = glowOn && lit > .05;
+    if (g !== wasGlow){ wasGlow = g; bright(g); }
+    bloom.enabled = g; bloom.strength = .42 * lit;
+    if (!g && !(ao && ao.enabled)) return renderer.render(scene, camera);
     composer.render(dt);
-    if (!c.force && frames < 50 && dt > 0 && dt < .5){
-      total += dt; frames++;
-      if (frames === 50 && total / 50 > .034){ enabled = false; bright(false); wasOn = false; composer.dispose(); rt.dispose(); HOOKS.render = null; c.touch(); }   // under ~30 fps: not worth it
-    }
+    if (c.force || !(dt > 0 && dt < .5)) return;
+    total += dt; frames++;
+    if (frames < 50) return;
+    const slow = total / frames > .034; frames = 0; total = 0;
+    if (!slow) return;
+    if (ao && ao.enabled) ao.enabled = false;            // first drop the contact shadows...
+    else if (glowOn && g){ glowOn = false; bright(false); wasGlow = false; }   // ...then the glow
+    c.touch();
   };
   c.touch();
 }

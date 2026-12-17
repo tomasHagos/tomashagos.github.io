@@ -18,9 +18,9 @@ esbuild examples/jsm/objects/Sky.js --format=esm --minify --legal-comments=eof -
 esbuild examples/jsm/utils/BufferGeometryUtils.js --format=esm --minify --legal-comments=eof --outfile=addons/utils/BufferGeometryUtils.min.js
 ```
 
-Post-processing (night glow), bundled into one file and loaded only after the town is on screen:
+Post-processing (contact shadows + night glow), one bundle, loaded only after the town is on screen:
 
 ```sh
-# entry re-exports EffectComposer, RenderPass, UnrealBloomPass, OutputPass from examples/jsm/postprocessing
-esbuild pp-entry.js --bundle --external:three --format=esm --minify --legal-comments=eof --outfile=addons/postprocessing/bloom.min.js
+# entry re-exports EffectComposer, RenderPass, UnrealBloomPass, OutputPass, GTAOPass from examples/jsm/postprocessing (three@0.187.0)
+esbuild post-entry.js --bundle --external:three --format=esm --minify --legal-comments=eof --outfile=addons/postprocessing/post.min.js
 ```
