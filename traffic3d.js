@@ -63,9 +63,8 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
     place(car); car.g.position.set(X(car.x), 3.2, Z(car.y));
     cars.push(car);
   }
-  // tyres + rims for every car, in two instanced meshes (the wheel matrices include the -3.2 drop)
-  kit.wheelMatrices.forEach(m => m.premultiply(new THREE.Matrix4().makeTranslation(0, -3.2, 0)));
-  const wheelSet = createWheels(scene, kit, cars.map(c => c.g));
+  // tyres + rims for every car, in two instanced meshes (lowered 3.2 like the models)
+  const wheelSet = createWheels(scene, kit, cars.map(c => c.g), { y: -3.2 });
   const syncWheels = wheelSet.sync;
   function place(c){
     c.dx = (c.to.x - c.from.x) / c.len; c.dy = (c.to.y - c.from.y) / c.len;
