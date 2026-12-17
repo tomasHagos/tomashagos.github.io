@@ -291,20 +291,63 @@ function clouds(c, add){
   return add(group);
 }
 
-/* ---------- trees: rounder, fuller canopies (computers only; phones keep the light ones) ---------- */
+/* ---------- trees: leafy canopies and real bark ----------
+   Each canopy blob becomes a cluster of overlapping "leaf cards": small flat
+   squares, each showing a painted spray of leaves with see-through gaps, turned
+   every which way. Their lighting is bent outwards from the middle of the
+   cluster, so the whole thing still shades like a rounded crown (bright on the
+   sunny side, darker underneath) while the edges break up into leaves.
+   Trunks get a photographed bark texture (Poly Haven, CC0). */
 function trees(c){
-  if (c.mobile && !c.force) return;
-  const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position, col = [], v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++){
-    v.fromBufferAttribute(p, i);
-    const n = 1 + Math.sin(v.x * 4.1) * Math.cos(v.y * 3.7) * Math.sin(v.z * 3.3) * .14 + Math.sin(v.x * 9.3 + v.z * 7.1) * Math.cos(v.y * 8.2) * .05;
-    p.setXYZ(i, v.x * n, v.y * n * .9, v.z * n);
-    const shade = .66 + .42 * (v.y * .5 + .5) + Math.sin(v.x * 11 + v.y * 13 + v.z * 7) * .04; col.push(shade, shade, shade);
+  const mobile = c.mobile && !c.force, R = rng(23);
+  // --- the leaf picture: light-grey leaves (the per-tree green is multiplied on top)
+  const S = mobile ? 256 : 512, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d'), k = S / 512;
+  g.scale(k, k);
+  const sprigs = mobile ? 420 : 700;
+  for (let i = 0; i < sprigs; i++){
+    const a = R() * 6.283, d = Math.sqrt(R()) * 235, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d;   // denser in the middle, ragged at the rim
+    const l = 150 + R() * 105 + (1 - d / 235) * 10, len = 16 + R() * 12, rot = R() * 6.283;
+    g.save(); g.translate(x, y); g.rotate(rot);
+    g.fillStyle = `rgb(${l * .92 | 0},${l | 0},${l * .84 | 0})`;
+    g.beginPath(); g.moveTo(0, -len); g.quadraticCurveTo(len * .55, -len * .2, 0, len * .55); g.quadraticCurveTo(-len * .55, -len * .2, 0, -len); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -len * .8); g.lineTo(0, len * .45); g.stroke();   // midrib
+    g.restore();
   }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
-  c.leaves.geometry = g;                          // (the bushes keep sharing the old, lighter shape)
-  if (c.extraLeaves) c.extraLeaves.geometry = g;
-  c.touch(true);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  // --- one canopy cluster: cards placed in a unit ball, normals pointing outwards
+  const CARDS = mobile ? 18 : 32, pos = [], nor = [], uv = [], col = [];
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), cpos = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < CARDS; i++){
+    // on a shell (most leaves are on the outside of a crown), slightly flattened
+    const th = R() * 6.283, ph = Math.acos(2 * R() - 1), r = .4 + R() * .32;
+    cpos.set(Math.sin(ph) * Math.cos(th) * r, Math.cos(ph) * r * .85, Math.sin(ph) * Math.sin(th) * r);
+    q.setFromEuler(e.set(R() * 6.283, R() * 6.283, R() * 6.283));
+    const size = 1.25 + R() * .4, uvRot = Math.floor(R() * 4);
+    n.copy(cpos).normalize().multiplyScalar(.85).add(new THREE.Vector3(0, .35, 0)).normalize();
+    const shade = .7 + .38 * (cpos.y / .75 * .5 + .5);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => v.set(x * size / 2, y * size / 2, 0).applyQuaternion(q).add(cpos).toArray());
+    const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]], U = j => uvs[(j + uvRot) % 4];
+    // front and back (same outward normal on both, so the back never looks dark)
+    for (const order of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) for (const j of order){ pos.push(...corners[j]); nor.push(n.x, n.y, n.z); uv.push(...U(j)); col.push(shade, shade, shade); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+  const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: .4, vertexColors: true, roughness: .8, envMapIntensity: .35 });
+  [c.leaves, c.extraLeaves].filter(Boolean).forEach(m => { m.geometry = geo; m.material = mat; });
+  // --- bark
+  const loader = new THREE.TextureLoader(), done = [];
+  ['', '_n'].forEach((suffix, i) => {
+    if (i && mobile) return;
+    done.push(new Promise(ok => loader.load(`assets/tex/bark${suffix ? suffix : mobile ? '_s' : ''}.jpg`, t => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1.2);
+      if (!i) t.colorSpace = THREE.SRGBColorSpace;
+      const m = c.trunks.material; if (i) m.normalMap = t; else { m.map = t; m.color.setHex(0xffffff); } m.needsUpdate = true; ok();
+    }, undefined, () => ok())));
+  });
+  return Promise.all(done).then(() => c.touch(true));
 }
 
 /* ---------- night glow around lamps, windows and Christmas lights ----------

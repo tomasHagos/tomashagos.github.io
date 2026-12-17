@@ -10,6 +10,7 @@ to the town's palette and recompressed. Loaded by `detail3d.js` after the town i
 | asphalt     | asphalt_02          | 60 |
 | concrete    | concrete_pavement   | 40 |
 | grass       | leafy_grass         | 90 |
+| bark        | bark_brown_02       | tree trunks (512px; `bark_s` 256px for phones) |
 
 `name.jpg` colour 1024px (computers), `name_n.jpg` surface-bump map 1024px (computers),
 `name_s.jpg` colour 512px (phones).
