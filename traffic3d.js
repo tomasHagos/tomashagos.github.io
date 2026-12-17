@@ -32,7 +32,7 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
   nodes.forEach(a => neighbours(a).forEach(b => edges.push([a, b])));
 
   /* ---------- cars ---------- */
-  const CAR_COLOURS = [0xe63946, 0xf1faee, 0x1d3557, 0xffb703, 0x8ecae6, 0x2a9d8f, 0x6c757d, 0xf4a261, 0x3a86ff, 0x8338ec];
+  const CAR_COLOURS = [0xeeeeea, 0x15171a, 0xb9bdc0, 0x5d6166, 0x1e3350, 0x7d1620, 0xe9e7e1, 0x2c2f33, 0x8a9096, 0x34506a, 0x9c1c22, 0x3d5243];   // real-world mix: mostly white, black, silver and grey
   const kit = createCarKit(reflect);
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6d5 }), tailMat = new THREE.MeshBasicMaterial({ color: 0xd62828 });
   const blobTex = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d');
