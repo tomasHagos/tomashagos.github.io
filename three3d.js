@@ -237,7 +237,7 @@ const lot = { x: LM.birchwood.x, y: LM.birchwood.y - 150, w: 240, h: 130 };
 {
   const { cx, cz } = centre(lot);
   flat(lot.w, lot.h, asphalt, cx, cz, 2.5);
-  const cc = [0x9c1a24, 0xe7e5df, 0x1f3550, 0x3b3f44, 0x8ecae6, 0xadb5bd, 0x2a9d8f];
+  const cc = [0x9c1a24, 0xe7e5df, 0x1f3550, 0x3b3f44, 0x15171a, 0xadb5bd, 0x5d6166];
   const kit = createCarKit(reflect), parked = [];
   const pHead = new THREE.MeshStandardMaterial({ color: 0xf6f3e8, roughness: .1 }), pTail = new THREE.MeshStandardMaterial({ color: 0xb3161b, roughness: .2 });
   for (let row = 0; row < 2; row++) for (let k = 0; k < 7; k++) if ((k * 3 + row) % 4){
