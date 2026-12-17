@@ -399,7 +399,7 @@ function updateRoute(r){
 /* ---------------- Christmas extras ---------------- */
 const xmas = new THREE.Group(); scene.add(xmas);
 const bulbsA = [], bulbsB = [];
-let xmasTree = null;                                    // the plain tree's parts, replaced by the detail pass
+let xmasTree = null, houseBulbs = null;                                    // the plain tree's parts, replaced by the detail pass
 if (FX.holiday === 'christmas'){
   const cx = X(1585), cz = Z(878);
   xmasTree = { cx, cz, cones: [], presents: [] };
@@ -437,6 +437,34 @@ if (FX.holiday === 'christmas'){
     string([x0, y, z1], [x1, y, z1], 2.5);        // front eave
     string([x0, y, z0], [x1, y, z0], 2.5);        // back eave
     [x0, x1].forEach(x => { string([x, y, z1], [x, y + rise, zc], 0); string([x, y + rise, zc], [x, y, z0], 0); });
+  }
+  // Houses: a string along the front eave (hanging under the gutter); every other
+  // house also outlines its gable ends. Steady lights (real ones mostly don't
+  // blink), one colour scheme per house, and a wreath on every front door.
+  { const hv = new THREE.Vector3(), hb = [], hc = [], SCHEMES = [cols, [0xffe2a8], [0xffe2a8], [0x7fb2ff, 0xffffff], [0xff4d4d, 0x3ddc84]];
+    const hString = (l, a, b, sag, scheme) => {
+      const A = hv.set(...a).applyMatrix4(l.m).toArray(), B = hv.set(...b).applyMatrix4(l.m).toArray();
+      const len = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]), spans = Math.max(1, Math.round(len / 14)), steps = spans * 6;
+      const at = t => { const u = (t * spans) % 1; return [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t - sag * 4 * u * (1 - u), A[2] + (B[2] - A[2]) * t]; };
+      for (let k = 0; k < steps; k++) wire.push(...at(k / steps), ...at((k + 1) / steps));
+      const n = Math.max(2, Math.round(len / 5));
+      for (let k = 0; k < n; k++){ const p = at((k + .5) / n); hb.push([p[0], p[1] - 1, p[2]]); hc.push(scheme[(hb.length) % scheme.length]); }
+    };
+    const wreaths = [];
+    houses.lots.forEach(l => {
+      const eY = l.F + l.wallH, ov = 4, scheme = SCHEMES[(l.i * 7) % SCHEMES.length], ex = l.Wd / 2 + ov, ez = l.Dp / 2 + ov;
+      hString(l, [-ex + .5, eY - 3.4, ez + 1.2], [ex - .5, eY - 3.4, ez + 1.2], 1.4, scheme);
+      if (l.i % 2 === 0) [-1, 1].forEach(sx => [1, -1].forEach(sz => hString(l, [sx * (ex + .4), eY - .8, sz * ez], [sx * (ex + .4), eY + l.Dp * .42 - .9, 0], 0, scheme)));
+      wreaths.push(new THREE.Matrix4().multiplyMatrices(l.m, new THREE.Matrix4().makeTranslation(l.doorX, l.F + 9.6, l.front + 1.1)));
+    });
+    const hg = new THREE.OctahedronGeometry(1.05); hg.scale(1, 1.3, 1);
+    const hm = new THREE.InstancedMesh(hg, new THREE.MeshBasicMaterial({ color: 0xffffff }), hb.length), ho = new THREE.Object3D(), hk = new THREE.Color();
+    hb.forEach((p, i) => { ho.position.set(...p); ho.updateMatrix(); hm.setMatrixAt(i, ho.matrix); hm.setColorAt(i, hk.setHex(hc[i])); });
+    xmas.add(hm); houseBulbs = hm;
+    const wr = new THREE.InstancedMesh(new THREE.TorusGeometry(2.7, 1.05, 6, 14), new THREE.MeshStandardMaterial({ color: 0x1f5a2c, roughness: .9 }), wreaths.length);
+    const bow = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.6, .9), new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: .5 }), wreaths.length), bm = new THREE.Matrix4().makeTranslation(0, -2.6, .6);
+    wreaths.forEach((m, i) => { wr.setMatrixAt(i, m); bow.setMatrixAt(i, new THREE.Matrix4().multiplyMatrices(m, bm)); });
+    xmas.add(wr, bow);
   }
   const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
   xmas.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x15301c })));
@@ -709,7 +737,7 @@ function loadDetail(){
   detailAsked = true;
   import('./detail3d.js').then(m => m.enhance({
     THREE, scene, camera, renderer, M, X, Z, mobile, TEX, LM, TOWERS, HOOKS, trees, trunks, BLOBS, SITE, lampPoles, LAMP_SPOTS, asphalt, uofm, ENV, mats, solid, reflect, glass, houses, leaves, leafBase, SNOW,
-    force: DETAIL === 'max', holiday: FX.holiday, xmasTree, xmas, centre, xmasBulbs: [...bulbsA, ...bulbsB], lampHeads, CURB, ROAD, XS, YS, sun,
+    force: DETAIL === 'max', holiday: FX.holiday, xmasTree, xmas, centre, xmasBulbs: [...bulbsA, ...bulbsB, houseBulbs].filter(Boolean), lampHeads, CURB, ROAD, XS, YS, sun,
     isSnowy: () => !!snowy, lit: () => Math.max(0, Math.min(1, ((1 - lastDay) - .25) / .5)), day: () => lastDay,
     touch(shadows){ dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; },
   })).then(() => { document.documentElement.dataset.detail = 'done'; }).catch(e => console.warn('detail pass skipped', e));
