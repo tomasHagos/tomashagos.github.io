@@ -29,7 +29,7 @@ export async function enhance(c){
   c.bushGeo = c.leaves.geometry;                 // the light canopy shape, kept for bushes
   const stages = [
     () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
-    ...placeStages(c, add), () => contactShade(c, add), ...textureStages(c),
+    ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
     () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => glow(c),
   ];
   for (const stage of stages){
@@ -40,27 +40,55 @@ export async function enhance(c){
 }
 
 /* ---------- sharper textures: repaint each surface at double size, swap it in ---------- */
+// Put a new version of a shared surface texture on every material that uses it.
+// Materials with their own copy (custom repeat) keep their scale, adjusted for the
+// new texture's tile size.
+function swapTexture(c, name, neu){
+  const old = c.TEX[name], k = old.tile / neu.tile, seen = new Set();
+  const swap = m => {
+    if (!m || seen.has(m)) return; seen.add(m);
+    const cur = m.map;
+    if (!cur || cur.source !== old.map.source) return;
+    const like = n => { if (cur === old.map && !m.normalMap) return n; const t = n.clone(); t.repeat.copy(cur.repeat).multiplyScalar(k); t.offset.copy(cur.offset); t.needsUpdate = true; return t; };
+    if (neu.normalMap){ const had = !!m.normalMap; if (had && m.normalMap !== old.normalMap) m.normalMap.dispose(); m.normalMap = cur === old.map ? neu.normalMap : like(neu.normalMap); if (!had) m.needsUpdate = true; }   // first bumps: shader rebuilds once
+    if (cur === old.map) m.map = neu.map; else { m.map = like(neu.map); cur.dispose(); }
+  };
+  c.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(swap); });
+  Object.values(c.mats).forEach(swap);          // includes materials that are swapped in and out (grass / snow)
+  if (old.map) old.map.dispose(); if (old.normalMap) old.normalMap.dispose();
+  Object.assign(old, neu);
+  c.touch();
+}
+
+/* ---------- sharper painted textures for the surfaces that have no photo ---------- */
 function textureStages(c){
-  const { scene, TEX, mobile } = c;
-  const defs = makeTextures(mobile, { size: mobile ? 512 : 1024, normals: !mobile, lazy: true });
+  const defs = makeTextures(c.mobile, { size: c.mobile ? 512 : 1024, normals: !c.mobile, lazy: true });
   const aniso = Math.min(8, c.renderer.capabilities.getMaxAnisotropy());
-  return Object.keys(defs).map(name => () => {
-    const old = TEX[name], neu = defs[name]();
+  return Object.keys(defs).filter(n => !PHOTOS[n]).map(name => () => {
+    const neu = defs[name]();
     [neu.map, neu.normalMap].filter(Boolean).forEach(t => { t.anisotropy = aniso; });
-    const seen = new Set();
-    const swap = m => {
-      if (!m || seen.has(m)) return; seen.add(m);
-      const cur = m.map;
-      if (!cur || cur.source !== old.map.source) return;
-      const like = n => { if (cur === old.map && !m.normalMap) return n; const t = n.clone(); t.repeat.copy(cur.repeat); t.offset.copy(cur.offset); t.needsUpdate = true; return t; };
-      if (neu.normalMap){ const had = !!m.normalMap; if (had && m.normalMap !== old.normalMap) m.normalMap.dispose(); m.normalMap = cur === old.map ? neu.normalMap : like(neu.normalMap); if (!had) m.needsUpdate = true; }   // first bumps: shader rebuilds once
-      if (cur === old.map) m.map = neu.map; else { m.map = like(neu.map); cur.dispose(); }
-    };
-    scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(swap); });
-    Object.values(c.mats).forEach(swap);          // includes materials that are swapped in and out (grass / snow)
-    if (old.map) old.map.dispose(); if (old.normalMap) old.normalMap.dispose();
-    Object.assign(old, neu);
-    c.touch();
+    swapTexture(c, name, neu);
+  });
+}
+
+/* ---------- photo textures (Poly Haven, CC0) ----------
+   Real photographed brick, roof slates, asphalt, paving and grass, recoloured
+   to the town's palette (assets/tex). Phones get small colour-only versions
+   (about 50 KB each); computers get 1024px colour + surface-bump maps. If a
+   download fails, that surface falls back to the painted version. */
+const PHOTOS = { brick: 22, shingles: 40, asphalt: 60, concrete: 40, grass: 90 };   // map units one copy covers
+function photoStages(c){
+  const loader = new THREE.TextureLoader(), aniso = Math.min(8, c.renderer.capabilities.getMaxAnisotropy());
+  const load = url => new Promise((ok, no) => loader.load(url, ok, undefined, no));
+  const prep = (t, tile, srgb) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return Object.entries(PHOTOS).map(([name, tile]) => async () => {
+    try {
+      const [map, normalMap] = await Promise.all([load(`assets/tex/${name}${c.mobile ? '_s' : ''}.jpg`), c.mobile ? null : load(`assets/tex/${name}_n.jpg`)]);
+      swapTexture(c, name, { map: prep(map, tile, true), normalMap: normalMap && prep(normalMap, tile, false), tile });
+    } catch (e){
+      const neu = makeTextures(c.mobile, { size: c.mobile ? 512 : 1024, normals: !c.mobile, lazy: true })[name]();
+      swapTexture(c, name, neu);
+    }
   });
 }
 

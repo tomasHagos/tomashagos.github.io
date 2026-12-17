@@ -171,11 +171,12 @@ export function createHouses(scene, M, { X, Z, TEX, CURB }){
   } };
   build(0); flush();
 
-  const roofMap = MATS.roof.map, snowMap = TEX.snow.map.clone(); snowMap.repeat.set(1 / 30, 1 / 30); snowMap.needsUpdate = true;
+  let roofMap = MATS.roof.map; const snowMap = TEX.snow.map.clone(); snowMap.repeat.set(1 / 30, 1 / 30); snowMap.needsUpdate = true;
   return {
     meshes, glass, lots, mats: MATS,
     finish(){ build(1); flush(); },      // the detail pass calls this once the town is on screen
     setSnow(on){
+      if (MATS.roof.map !== snowMap) roofMap = MATS.roof.map;      // the roof texture may have been upgraded since (detail pass)
       MATS.roof.map = on ? snowMap : roofMap;
       MATS.roof.vertexColors = !on;
       MATS.roof.color.setHex(on ? 0xf4f7fa : 0xffffff);
