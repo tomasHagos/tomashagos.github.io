@@ -399,11 +399,13 @@ function updateRoute(r){
 /* ---------------- Christmas extras ---------------- */
 const xmas = new THREE.Group(); scene.add(xmas);
 const bulbsA = [], bulbsB = [];
+let xmasTree = null;                                    // the plain tree's parts, replaced by the detail pass
 if (FX.holiday === 'christmas'){
   const cx = X(1585), cz = Z(878);
-  [[60, 50, 30], [48, 46, 70], [34, 42, 106], [20, 36, 138]].forEach(([r, h, y]) => { const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), solid(0x1f6b3a, { flatShading: true })); c.position.set(cx, y, cz); c.castShadow = true; xmas.add(c); });
-  const star = new THREE.Mesh(new THREE.OctahedronGeometry(9), new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0xffb000, emissiveIntensity: .8 })); star.position.set(cx, 165, cz); xmas.add(star);
-  [[-64, 44, 0xd62828], [-42, 62, 0x3a86ff], [52, 54, 0xf2c14e], [66, 30, 0x2a9d8f]].forEach(([dx, dz, c]) => { const g = box(18, 16, 18, solid(c), cx + dx, 8, cz + dz); scene.remove(g); xmas.add(g); });
+  xmasTree = { cx, cz, cones: [], presents: [] };
+  [[60, 50, 30], [48, 46, 70], [34, 42, 106], [20, 36, 138]].forEach(([r, h, y]) => { const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), solid(0x1f6b3a, { flatShading: true })); c.position.set(cx, y, cz); c.castShadow = true; xmas.add(c); xmasTree.cones.push(c); });
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(9), new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0xffb000, emissiveIntensity: .8 })); star.position.set(cx, 165, cz); xmas.add(star); xmasTree.star = star;
+  [[-64, 44, 0xd62828], [-42, 62, 0x3a86ff], [52, 54, 0xf2c14e], [66, 30, 0x2a9d8f]].forEach(([dx, dz, c]) => { const g = box(18, 16, 18, solid(c), cx + dx, 8, cz + dz); scene.remove(g); xmas.add(g); xmasTree.presents.push(g); });
   // twinkling bulbs: on the tree and along the landmark rooftops
   const cols = [0xff4d4d, 0xffd23f, 0x3ddc84, 0x4da3ff];
   const spots = [];
@@ -707,7 +709,7 @@ function loadDetail(){
   detailAsked = true;
   import('./detail3d.js').then(m => m.enhance({
     THREE, scene, camera, renderer, M, X, Z, mobile, TEX, LM, TOWERS, HOOKS, trees, trunks, BLOBS, SITE, lampPoles, LAMP_SPOTS, asphalt, uofm, ENV, mats, solid, reflect, glass, houses, leaves, leafBase, SNOW,
-    force: DETAIL === 'max', holiday: FX.holiday, centre, xmasBulbs: [...bulbsA, ...bulbsB], lampHeads, CURB, ROAD, XS, YS, sun,
+    force: DETAIL === 'max', holiday: FX.holiday, xmasTree, xmas, centre, xmasBulbs: [...bulbsA, ...bulbsB], lampHeads, CURB, ROAD, XS, YS, sun,
     isSnowy: () => !!snowy, lit: () => Math.max(0, Math.min(1, ((1 - lastDay) - .25) / .5)), day: () => lastDay,
     touch(shadows){ dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; },
   })).then(() => { document.documentElement.dataset.detail = 'done'; }).catch(e => console.warn('detail pass skipped', e));
