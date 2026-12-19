@@ -96,7 +96,8 @@ export function createIntro({ THREE, scene, camera, controls, rig, M, X, Z, mobi
   const ease = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
   const jumpFrom = planeAt(T.jump).add(new THREE.Vector3(0, -8, 0));
   const FALL = 220;                                // free-fall 'gravity'
-  let t = 0, done = false;
+  let t = 0, done = false, phase = '';
+  const say = what => dispatchEvent(new CustomEvent('portfolio:intro', { detail: what }));   // for sound.js
   const camWant = new THREE.Vector3(), lookWant = new THREE.Vector3(), look = new THREE.Vector3();
   rig.visible = false;
   controls.enabled = false;
@@ -104,7 +105,7 @@ export function createIntro({ THREE, scene, camera, controls, rig, M, X, Z, mobi
 
   function finish(){
     if (done) return;
-    done = true; api.active = false;
+    done = true; api.active = false; say('end');
     [plane, person, chute, parked].forEach(o => scene.remove(o));
     rig.visible = true; controls.enabled = true;
     skipBtn.remove();
@@ -116,13 +117,15 @@ export function createIntro({ THREE, scene, camera, controls, rig, M, X, Z, mobi
   }
   api.skip = finish;
   // Any tap skips. Taps on a stop still go through, so the ride starts right away.
-  function onAnyTap(e){ if (api.active && !e.target.closest('.brand a')) finish(); }
+  function onAnyTap(e){ if (api.active && !e.target.closest('.brand a, #soundBtn')) finish(); }   // turning sound on doesn't skip the jump
   document.addEventListener('pointerdown', onAnyTap, true);
   skipBtn.addEventListener('click', finish);
 
   api.update = (dt) => {
     if (done) return;
     t += Math.min(dt, .05);
+    const ph = t < T.jump ? 'plane' : t < T.open ? 'jump' : t < T.land ? 'open' : 'land';
+    if (ph !== phase){ phase = ph; say(ph); }
     // plane: crosses the whole time, propeller spinning
     plane.position.copy(planeAt(t));
     plane.userData.prop.rotation.x += dt * 40;
