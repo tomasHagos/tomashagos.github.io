@@ -43,8 +43,16 @@
     if (on){ start(); setTimeout(bell, 120); }
     else if (ctx) ctx.suspend();
   });
-  const firstGesture = () => { if (on) start(); removeEventListener('pointerdown', firstGesture, true); removeEventListener('keydown', firstGesture, true); };
-  addEventListener('pointerdown', firstGesture, true); addEventListener('keydown', firstGesture, true);
+  // Sound left on from last time: start it with the next tap. Browsers only let audio start
+  // on a tap's release (touchend / pointerup / click) or a key press, not on the first touch,
+  // so listen for those, and keep listening until the audio is actually running.
+  const UNLOCK = ['pointerup', 'touchend', 'click', 'keydown'];
+  const unlock = () => {
+    if (!on) return;
+    start();
+    if (ctx && ctx.state === 'running') UNLOCK.forEach(t => removeEventListener(t, unlock, true));
+  };
+  UNLOCK.forEach(t => addEventListener(t, unlock, true));
 
   function start(){
     if (!ctx){
@@ -53,7 +61,11 @@
       out = ctx.createGain(); out.gain.value = .9; out.connect(ctx.destination);
       setInterval(watchRider, 200);
     }
-    ctx.resume();
+    if (ctx.state !== 'running'){
+      ctx.resume();
+      // older iPhones only unlock audio once something has played inside the tap: a silent blip
+      const b = ctx.createBufferSource(); b.buffer = ctx.createBuffer(1, 1, 22050); b.connect(ctx.destination); b.start(0);
+    }
   }
   const ready = () => on && ctx && ctx.state === 'running';
 
