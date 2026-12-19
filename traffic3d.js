@@ -52,7 +52,7 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
     used.add(e);
     const g = new THREE.Group();
     const model = kit.build(kit.TYPES[k % kit.TYPES.length], CAR_COLOURS[k % CAR_COLOURS.length], headMat, tailMat);
-    model.position.y = -3.2;                 // the group sits on the road surface (y 3.2); the model's wheels touch y 0
+    // the group sits on the road surface (y 3.2) and the model's wheels touch its y 0, so no offset
     g.add(model);
     // Shadows are rendered once for the static town, so moving things carry a soft blob instead.
     const beam = new THREE.Mesh(beamGeo, beamMat); beam.visible = false; g.add(beam); g.userData.beam = beam;
@@ -63,8 +63,8 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
     place(car); car.g.position.set(X(car.x), 3.2, Z(car.y));
     cars.push(car);
   }
-  // tyres + rims for every car, in two instanced meshes (lowered 3.2 like the models)
-  const wheelSet = createWheels(scene, kit, cars.map(c => c.g), { y: -3.2 });
+  // tyres + rims for every car, in two instanced meshes
+  const wheelSet = createWheels(scene, kit, cars.map(c => c.g));
   const syncWheels = wheelSet.sync;
   function place(c){
     c.dx = (c.to.x - c.from.x) / c.len; c.dy = (c.to.y - c.from.y) / c.len;
