@@ -59,19 +59,21 @@
 
   /* ---------------- sounds ---------------- */
   // struck metal: a few partials, each fading at its own rate
-  function strike(base, partials, dur, level, t){
-    const g = ctx.createGain(); g.connect(out);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  // attack: how fast it hits (longer = softer); tone: a low-pass cut-off that takes the edge off
+  function strike(base, partials, dur, level, t, attack = .004, tone = 0){
+    const g = ctx.createGain();
+    if (tone){ const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = tone; lp.Q.value = .5; g.connect(lp); lp.connect(out); } else g.connect(out);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + attack); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
     partials.forEach(([ratio, amp, decay]) => {
       const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.value = base * ratio;
       og.gain.setValueAtTime(amp, t); og.gain.exponentialRampToValueAtTime(.0001, t + dur * decay);
       o.connect(og); og.connect(g); o.start(t); o.stop(t + dur + .05);
     });
   }
-  function bell(){                                   // bike bell: ding-ding
+  function bell(){                                   // bike bell: a soft ding-ding (lower pitch, gentle hit, bright overtones rolled off)
     if (!ready()) return; played.bell = (played.bell || 0) + 1;
-    const P = [[1, 1, 1], [2.32, .5, .7], [4.1, .25, .45], [5.9, .12, .3]], t = ctx.currentTime;
-    strike(2650, P, 1.1, .16, t); strike(2650, P, 1.4, .13, t + .16);
+    const P = [[1, 1, 1], [2.32, .35, .6], [4.1, .1, .35]], t = ctx.currentTime;
+    strike(1950, P, 1, .07, t, .012, 3800); strike(1950, P, 1.2, .055, t + .17, .012, 3800);
   }
   function chime(){                                  // arrival: E5 then B5
     if (!ready()) return; played.chime = (played.chime || 0) + 1;
