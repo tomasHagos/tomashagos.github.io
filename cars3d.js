@@ -118,9 +118,6 @@ export function createCarKit(reflect = m => m){
     wheels[k] = [[xr, -1], [xr, 1], [xf, -1], [xf, 1]].map(([x, side]) => new THREE.Matrix4().makeTranslation(T(x), m.r * K, side * (m.W / 2 - .17) * K).multiply(new THREE.Matrix4().makeScale(s, s, 1)));
   }
   const glassMat = reflect(new THREE.MeshStandardMaterial({ color: 0x10171d, roughness: .05, metalness: .65 }));
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x18191b, metalness: .2, roughness: .6 });
-  const chromeMat = reflect(new THREE.MeshStandardMaterial({ color: 0xc9ced3, metalness: 1, roughness: .2 }));
-  const plateMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: .5 });
   const lampGeo = new THREE.BoxGeometry(.06 * K, .09 * K, .36 * K), plateGeo = new THREE.BoxGeometry(.02 * K, .15 * K, .3 * K);
   const mirrorGeo = new THREE.BoxGeometry(.13 * K, .1 * K, .16 * K); mirrorGeo.translate(0, 0, .06 * K);
   // tyre (rounded sidewalls) and five-spoke rim, built at R0, axle along z
@@ -137,22 +134,38 @@ export function createCarKit(reflect = m => m){
   const tyreMat = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: .92 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xb7bcc1, metalness: .9, roughness: .28 });
 
+  // Per type, the small parts are merged into a few shared meshes, so a car costs 5 draw calls
+  // (paint + mirrors, glass, trim + plates, headlights, tail-lights) instead of 13.
+  const trimMat2 = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .25, roughness: .5 });
+  const placed = (gm, x, y, z, ry = 0, col) => {
+    const q = gm.clone(); if (q.attributes.uv) q.deleteAttribute('uv');
+    q.applyMatrix4(new THREE.Matrix4().makeRotationY(ry).setPosition(x, y, z));
+    const n = q.index ? q.toNonIndexed() : q;
+    if (col){ const k = new THREE.Color(col), a = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3){ a[i] = k.r; a[i + 1] = k.g; a[i + 2] = k.b; } n.setAttribute('color', new THREE.BufferAttribute(a, 3)); }
+    return n;
+  };
+  for (const [type, geo] of Object.entries(GEO)){
+    const f = geo.front, b = geo.back, hw = geo.half, low = Math.max(geo.sill + .1 * K, .3 * K);
+    const bumper = new THREE.BoxGeometry(.16 * K, .2 * K, hw * 2 - .1 * K), dark = geo.pickup ? 0xc4c9ce : 0x18191b;
+    const grille = new THREE.BoxGeometry(.05 * K, (geo.pickup ? .36 : .16) * K, hw * (geo.pickup ? 1.25 : .9));
+    geo.trimMerged = mergeGeometries([
+      placed(bumper, f + .02 * K, low, 0, 0, dark), placed(bumper, b - .02 * K, low, 0, 0, dark),
+      placed(grille, f + .02 * K, geo.noseY - (geo.pickup ? .3 : .22) * K, 0, 0, dark),
+      placed(plateGeo, f + .1 * K, low + .02 * K, 0, 0, 0xf2f2ee), placed(plateGeo, b - .1 * K, low + .2 * K, 0, 0, 0xf2f2ee),
+    ], false);
+    geo.headMerged = mergeGeometries([-1, 1].map(s => placed(lampGeo, f - .04 * K, geo.noseY - .1 * K, s * (hw - .28 * K), s * -.3)), false);
+    geo.tailMerged = mergeGeometries([-1, 1].map(s => placed(lampGeo, b + .04 * K, geo.tailY - .12 * K, s * (hw - .25 * K), Math.PI + s * .3)), false);
+    const bodyParts = [geo.body.index ? geo.body.toNonIndexed() : geo.body, ...[-1, 1].map(s => placed(mirrorGeo, geo.mirrorX, geo.waist + .07 * K, s * (hw - .02 * K), s < 0 ? Math.PI : 0))];
+    bodyParts.forEach(q => { for (const k of Object.keys(q.attributes)) if (k !== 'position' && k !== 'normal') q.deleteAttribute(k); });
+    geo.paintMerged = mergeGeometries(bodyParts, false);
+  }
+
   // Build one car. Wheels are added by the caller (createWheels, or kit.wheels[type]).
   function build(type, color, headMat, tailMat){
     const geo = GEO[type], g = new THREE.Group();
     const paint = reflect(new THREE.MeshStandardMaterial({ color, metalness: .5, roughness: .28 }));
-    g.add(new THREE.Mesh(geo.body, paint), new THREE.Mesh(geo.glass, glassMat));
-    const add = (gm, mt, x, y, z, ry = 0) => { const o = new THREE.Mesh(gm, mt); o.position.set(x, y, z); o.rotation.y = ry; g.add(o); return o; };
-    const f = geo.front, b = geo.back, hw = geo.half, low = Math.max(geo.sill + .1 * K, .3 * K);
-    const bumper = new THREE.BoxGeometry(.16 * K, .2 * K, hw * 2 - .1 * K), bm = geo.pickup ? chromeMat : trimMat;
-    add(bumper, bm, f + .02 * K, low, 0); add(bumper, bm, b - .02 * K, low, 0);
-    add(new THREE.BoxGeometry(.05 * K, (geo.pickup ? .36 : .16) * K, hw * (geo.pickup ? 1.25 : .9)), bm, f + .02 * K, geo.noseY - (geo.pickup ? .3 : .22) * K, 0);   // grille
-    add(plateGeo, plateMat, f + .1 * K, low + .02 * K, 0); add(plateGeo, plateMat, b - .1 * K, low + .2 * K, 0);
-    [-1, 1].forEach(s => {
-      add(lampGeo, headMat, f - .04 * K, geo.noseY - .1 * K, s * (hw - .28 * K), s * -.3);
-      add(lampGeo, tailMat, b + .04 * K, geo.tailY - .12 * K, s * (hw - .25 * K), Math.PI + s * .3);
-      add(mirrorGeo, paint, geo.mirrorX, geo.waist + .07 * K, s * (hw - .02 * K), s < 0 ? Math.PI : 0);
-    });
+    g.add(new THREE.Mesh(geo.paintMerged, paint), new THREE.Mesh(geo.glass, glassMat), new THREE.Mesh(geo.trimMerged, trimMat2),
+          new THREE.Mesh(geo.headMerged, headMat), new THREE.Mesh(geo.tailMerged, tailMat));
     g.userData.paint = paint; g.userData.type = type;
     return g;
   }

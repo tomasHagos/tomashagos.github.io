@@ -19,7 +19,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.min.js';
 import { makeTextures, texturedMaterial, worldUV } from './textures3d.js';
 import { placeStages } from './places3d.js';
 
-const idle = () => new Promise(r => (window.requestIdleCallback ? requestIdleCallback(() => r(), { timeout: 400 }) : setTimeout(r, 50)));
 function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 export async function enhance(c){
@@ -28,13 +27,25 @@ export async function enhance(c){
   const add = async obj => { try { if (renderer.compileAsync) await renderer.compileAsync(obj, camera, scene); } catch (e) {} scene.add(obj); c.touch(); };
   c.bushGeo = c.leaves.geometry;                 // the light canopy shape, kept for bushes
   const stages = [
-    () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
-    ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
-    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => lighting(c), () => post(c),
+    // the most visible pieces first; lighting after everything that adds shiny materials
+    () => { c.houses.finish(); c.touch(true); }, ...photoStages(c), () => trees(c), () => christmasTree(c), () => facades(c, add),
+    ...placeStages(c, add), () => yards(c, add), () => markings(c, add), () => rooftops(c, add), () => water(c),
+    () => contactShade(c, add), () => clouds(c, add), () => lighting(c), ...textureStages(c), ...(c.mobile && !c.force ? [] : [() => post(c)]),
   ];
-  for (const stage of stages){
-    await idle();
+  // Each stage can hold up the page for a moment (on a phone, up to a few hundred ms),
+  // so none runs while the rider is moving, the camera is flying or the visitor is
+  // dragging the map: it waits until things have been still for a moment.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Between pieces: let one frame draw, then go straight on. Only after something was
+  // moving does it wait for a short calm (so a ride that just ended doesn't hitch).
+  const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  const calm = c.mobile ? 600 : 350;
+  while (stages.length){
+    await nextFrame();
+    if (c.busy()){ while (c.busy()) await sleep(150); await sleep(calm); continue; }
+    const stage = stages.shift(), t0 = performance.now();
     try { await stage(); } catch (e) { console.warn('detail stage skipped', e); }
+    (window.__detailLog ||= []).push([Math.round(t0), Math.round(performance.now() - t0)]);   // [start ms, how long] per stage, for checking
   }
   c.touch(true);                                  // one shadow redraw for everything that was added
 }
