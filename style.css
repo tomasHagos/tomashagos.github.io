@@ -18,8 +18,8 @@ button{font:inherit;color:inherit}
 @keyframes march{to{stroke-dashoffset:-36}}
 
 /* brand card */
-.brand{position:fixed;left:18px;top:18px;z-index:5;background:var(--paper);border:2px solid var(--ink);border-radius:16px;padding:14px 18px 14px;box-shadow:5px 5px 0 var(--ink);max-width:300px}
-.brand h1{margin:0;font-size:26px;line-height:1;font-weight:800;letter-spacing:-.02em}
+.brand{position:fixed;left:18px;top:18px;z-index:5;background:var(--paper);border:2px solid var(--ink);border-radius:16px;padding:14px 18px 14px;box-shadow:5px 5px 0 var(--ink);max-width:340px}
+.brand h1{margin:0;font-size:26px;line-height:1;font-weight:800;letter-spacing:-.02em;white-space:nowrap}   /* full name on one line */
 .brand p{margin:6px 0 0;font-size:14px;color:var(--ink-2);line-height:1.35}
 .brand .links{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .brand .links a{font-family:var(--mono);font-size:11.5px;color:var(--ink);text-decoration:none;border:1.5px solid var(--ink);border-radius:999px;padding:3px 9px;background:#fff}
@@ -88,6 +88,11 @@ button{font:inherit;color:inherit}
 .contact a span{font-family:var(--mono);font-size:12px;font-weight:500;word-break:break-all;text-align:right}
 .copy{margin-top:10px}
 .panel .foot{display:flex;justify-content:space-between;gap:8px;padding:12px 16px;border-top:1.5px solid var(--line);flex:none;background:var(--paper)}
+
+/* between tablet and wide desktop the button row would run into the name card: stack it */
+@media (min-width: 821px) and (max-width: 1010px){
+  .controls{flex-direction:column;align-items:flex-end}
+}
 
 @media (max-width: 820px){
   .brand{left:10px;top:10px;right:auto;padding:10px 14px;box-shadow:4px 4px 0 var(--ink);max-width:calc(100vw - 150px)}
