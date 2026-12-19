@@ -103,7 +103,7 @@ export function placeStages(c, add){
   const car = (mx, my, heading) => {                 // heading: radians, 0 = facing +x
     const type = kit.TYPES[carN % kit.TYPES.length], geo = kit.GEO[type], col = CAR_COLOURS[(carN * 7 + 3) % CAR_COLOURS.length]; carN++;
     const m = new THREE.Matrix4().makeRotationY(heading).setPosition(X(mx), 1.25, Z(my));
-    put('carPaint', geo.body.clone().applyMatrix4(m), col); put('carGlass', geo.glass.clone().applyMatrix4(m));
+    put('carPaint', geo.paintMerged.clone().applyMatrix4(m), col); put('carGlass', geo.glass.clone().applyMatrix4(m));
     parked.push({ m, type });
   };
   const flushWheels = () => {

@@ -30,11 +30,20 @@ export async function enhance(c){
   const stages = [
     () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
     ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
-    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => lighting(c), () => post(c),
+    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => lighting(c), ...(c.mobile && !c.force ? [] : [() => post(c)]),
   ];
-  for (const stage of stages){
+  // Each stage can hold up the page for a moment (on a phone, up to a few hundred ms),
+  // so none runs while the rider is moving, the camera is flying or the visitor is
+  // dragging the map: it waits until things have been still for a moment.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const stillFor = async ms => { let quiet = 0; while (quiet < ms){ await sleep(150); quiet = c.busy() ? 0 : quiet + 150; } };
+  while (stages.length){
+    await stillFor(c.mobile ? 900 : 450);
     await idle();
+    if (c.busy()) continue;                         // something started meanwhile: wait again
+    const stage = stages.shift(), t0 = performance.now();
     try { await stage(); } catch (e) { console.warn('detail stage skipped', e); }
+    (window.__detailLog ||= []).push([Math.round(t0), Math.round(performance.now() - t0)]);   // [start ms, how long] per stage, for checking
   }
   c.touch(true);                                  // one shadow redraw for everything that was added
 }

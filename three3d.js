@@ -737,7 +737,8 @@ function loadDetail(){
   detailAsked = true;
   import('./detail3d.js').then(m => m.enhance({
     THREE, scene, camera, renderer, M, X, Z, mobile, TEX, LM, TOWERS, HOOKS, hemi, trees, trunks, BLOBS, SITE, lampPoles, LAMP_SPOTS, asphalt, uofm, ENV, mats, solid, reflect, glass, houses, leaves, leafBase, SNOW,
-    force: DETAIL === 'max', holiday: FX.holiday, xmasTree, xmas, centre, xmasBulbs: [...bulbsA, ...bulbsB, houseBulbs].filter(Boolean), lampHeads, CURB, ROAD, XS, YS, sun,
+    force: DETAIL === 'max', holiday: FX.holiday,
+    busy: () => DETAIL !== 'max' && (M.rider().riding || !!tween || !!reveal || intro.active || userMoving), xmasTree, xmas, centre, xmasBulbs: [...bulbsA, ...bulbsB, houseBulbs].filter(Boolean), lampHeads, CURB, ROAD, XS, YS, sun,
     isSnowy: () => !!snowy, lit: () => Math.max(0, Math.min(1, ((1 - lastDay) - .25) / .5)), day: () => lastDay,
     touch(shadows){ dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; },
   })).then(() => { document.documentElement.dataset.detail = 'done'; }).catch(e => console.warn('detail pass skipped', e));
