@@ -718,7 +718,7 @@ function frame(dt, now){
     lastTwinkle = now; const s = .5 + .5 * Math.sin(now / 450);
     bulbsA[0].material.opacity = .35 + .65 * s; bulbsB[0].material.opacity = .35 + .65 * (1 - s); dirty = true;
   }
-  if (traffic){ traffic.update(dt, r.riding ? r : { x: r.x, y: r.y }); dirty = true; }
+  if (traffic){ traffic.update(dt, { x: wx, y: wy, ang: r.ang, riding: r.riding }); dirty = true; }   // where the bike is drawn (weave included)
   airport.update(dt);   // the town is always moving now
   for (const f of HOOKS.update) f(dt, now);
   if (booting) startReveal(now);
