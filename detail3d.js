@@ -29,8 +29,8 @@ export async function enhance(c){
   c.bushGeo = c.leaves.geometry;                 // the light canopy shape, kept for bushes
   const stages = [
     () => { c.houses.finish(); c.touch(true); }, () => facades(c, add), () => markings(c, add), () => yards(c, add),
-    ...placeStages(c, add), () => contactShade(c, add), ...textureStages(c),
-    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => glow(c),
+    ...placeStages(c, add), () => contactShade(c, add), ...photoStages(c), ...textureStages(c),
+    () => rooftops(c, add), () => water(c), () => clouds(c, add), () => trees(c), () => christmasTree(c), () => lighting(c), () => post(c),
   ];
   for (const stage of stages){
     await idle();
@@ -40,27 +40,55 @@ export async function enhance(c){
 }
 
 /* ---------- sharper textures: repaint each surface at double size, swap it in ---------- */
+// Put a new version of a shared surface texture on every material that uses it.
+// Materials with their own copy (custom repeat) keep their scale, adjusted for the
+// new texture's tile size.
+function swapTexture(c, name, neu){
+  const old = c.TEX[name], k = old.tile / neu.tile, seen = new Set();
+  const swap = m => {
+    if (!m || seen.has(m)) return; seen.add(m);
+    const cur = m.map;
+    if (!cur || cur.source !== old.map.source) return;
+    const like = n => { if (cur === old.map && !m.normalMap) return n; const t = n.clone(); t.repeat.copy(cur.repeat).multiplyScalar(k); t.offset.copy(cur.offset); t.needsUpdate = true; return t; };
+    if (neu.normalMap){ const had = !!m.normalMap; if (had && m.normalMap !== old.normalMap) m.normalMap.dispose(); m.normalMap = cur === old.map ? neu.normalMap : like(neu.normalMap); if (!had) m.needsUpdate = true; }   // first bumps: shader rebuilds once
+    if (cur === old.map) m.map = neu.map; else { m.map = like(neu.map); cur.dispose(); }
+  };
+  c.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(swap); });
+  Object.values(c.mats).forEach(swap);          // includes materials that are swapped in and out (grass / snow)
+  if (old.map) old.map.dispose(); if (old.normalMap) old.normalMap.dispose();
+  Object.assign(old, neu);
+  c.touch();
+}
+
+/* ---------- sharper painted textures for the surfaces that have no photo ---------- */
 function textureStages(c){
-  const { scene, TEX, mobile } = c;
-  const defs = makeTextures(mobile, { size: mobile ? 512 : 1024, normals: !mobile, lazy: true });
+  const defs = makeTextures(c.mobile, { size: c.mobile ? 512 : 1024, normals: !c.mobile, lazy: true });
   const aniso = Math.min(8, c.renderer.capabilities.getMaxAnisotropy());
-  return Object.keys(defs).map(name => () => {
-    const old = TEX[name], neu = defs[name]();
+  return Object.keys(defs).filter(n => !PHOTOS[n]).map(name => () => {
+    const neu = defs[name]();
     [neu.map, neu.normalMap].filter(Boolean).forEach(t => { t.anisotropy = aniso; });
-    const seen = new Set();
-    const swap = m => {
-      if (!m || seen.has(m)) return; seen.add(m);
-      const cur = m.map;
-      if (!cur || cur.source !== old.map.source) return;
-      const like = n => { if (cur === old.map && !m.normalMap) return n; const t = n.clone(); t.repeat.copy(cur.repeat); t.offset.copy(cur.offset); t.needsUpdate = true; return t; };
-      if (neu.normalMap){ const had = !!m.normalMap; if (had && m.normalMap !== old.normalMap) m.normalMap.dispose(); m.normalMap = cur === old.map ? neu.normalMap : like(neu.normalMap); if (!had) m.needsUpdate = true; }   // first bumps: shader rebuilds once
-      if (cur === old.map) m.map = neu.map; else { m.map = like(neu.map); cur.dispose(); }
-    };
-    scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(swap); });
-    Object.values(c.mats).forEach(swap);          // includes materials that are swapped in and out (grass / snow)
-    if (old.map) old.map.dispose(); if (old.normalMap) old.normalMap.dispose();
-    Object.assign(old, neu);
-    c.touch();
+    swapTexture(c, name, neu);
+  });
+}
+
+/* ---------- photo textures (Poly Haven, CC0) ----------
+   Real photographed brick, roof slates, asphalt, paving and grass, recoloured
+   to the town's palette (assets/tex). Phones get small colour-only versions
+   (about 50 KB each); computers get 1024px colour + surface-bump maps. If a
+   download fails, that surface falls back to the painted version. */
+const PHOTOS = { brick: 22, shingles: 40, asphalt: 60, concrete: 40, grass: 90 };   // map units one copy covers
+function photoStages(c){
+  const loader = new THREE.TextureLoader(), aniso = Math.min(8, c.renderer.capabilities.getMaxAnisotropy());
+  const load = url => new Promise((ok, no) => loader.load(url, ok, undefined, no));
+  const prep = (t, tile, srgb) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.repeat.set(1 / tile, 1 / tile); if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return Object.entries(PHOTOS).map(([name, tile]) => async () => {
+    try {
+      const [map, normalMap] = await Promise.all([load(`assets/tex/${name}${c.mobile ? '_s' : ''}.jpg`), c.mobile ? null : load(`assets/tex/${name}_n.jpg`)]);
+      swapTexture(c, name, { map: prep(map, tile, true), normalMap: normalMap && prep(normalMap, tile, false), tile });
+    } catch (e){
+      const neu = makeTextures(c.mobile, { size: c.mobile ? 512 : 1024, normals: !c.mobile, lazy: true })[name]();
+      swapTexture(c, name, neu);
+    }
   });
 }
 
@@ -263,50 +291,246 @@ function clouds(c, add){
   return add(group);
 }
 
-/* ---------- trees: rounder, fuller canopies (computers only; phones keep the light ones) ---------- */
+/* ---------- trees: leafy canopies and real bark ----------
+   Each canopy blob becomes a cluster of overlapping "leaf cards": small flat
+   squares, each showing a painted spray of leaves with see-through gaps, turned
+   every which way. Their lighting is bent outwards from the middle of the
+   cluster, so the whole thing still shades like a rounded crown (bright on the
+   sunny side, darker underneath) while the edges break up into leaves.
+   Trunks get a photographed bark texture (Poly Haven, CC0). */
 function trees(c){
-  if (c.mobile && !c.force) return;
-  const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position, col = [], v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++){
-    v.fromBufferAttribute(p, i);
-    const n = 1 + Math.sin(v.x * 4.1) * Math.cos(v.y * 3.7) * Math.sin(v.z * 3.3) * .14 + Math.sin(v.x * 9.3 + v.z * 7.1) * Math.cos(v.y * 8.2) * .05;
-    p.setXYZ(i, v.x * n, v.y * n * .9, v.z * n);
-    const shade = .66 + .42 * (v.y * .5 + .5) + Math.sin(v.x * 11 + v.y * 13 + v.z * 7) * .04; col.push(shade, shade, shade);
+  const mobile = c.mobile && !c.force, R = rng(23);
+  // --- the leaf picture: light-grey leaves (the per-tree green is multiplied on top)
+  const S = mobile ? 256 : 512, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d'), k = S / 512;
+  g.scale(k, k);
+  const sprigs = mobile ? 420 : 700;
+  for (let i = 0; i < sprigs; i++){
+    const a = R() * 6.283, d = Math.sqrt(R()) * 235, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d;   // denser in the middle, ragged at the rim
+    const l = 150 + R() * 105 + (1 - d / 235) * 10, len = 16 + R() * 12, rot = R() * 6.283;
+    g.save(); g.translate(x, y); g.rotate(rot);
+    g.fillStyle = `rgb(${l * .92 | 0},${l | 0},${l * .84 | 0})`;
+    g.beginPath(); g.moveTo(0, -len); g.quadraticCurveTo(len * .55, -len * .2, 0, len * .55); g.quadraticCurveTo(-len * .55, -len * .2, 0, -len); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -len * .8); g.lineTo(0, len * .45); g.stroke();   // midrib
+    g.restore();
   }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
-  c.leaves.geometry = g;                          // (the bushes keep sharing the old, lighter shape)
-  if (c.extraLeaves) c.extraLeaves.geometry = g;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  // --- one canopy cluster: cards placed in a unit ball, normals pointing outwards
+  const CARDS = mobile ? 18 : 32, pos = [], nor = [], uv = [], col = [];
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), cpos = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < CARDS; i++){
+    // on a shell (most leaves are on the outside of a crown), slightly flattened
+    const th = R() * 6.283, ph = Math.acos(2 * R() - 1), r = .4 + R() * .32;
+    cpos.set(Math.sin(ph) * Math.cos(th) * r, Math.cos(ph) * r * .85, Math.sin(ph) * Math.sin(th) * r);
+    q.setFromEuler(e.set(R() * 6.283, R() * 6.283, R() * 6.283));
+    const size = 1.25 + R() * .4, uvRot = Math.floor(R() * 4);
+    n.copy(cpos).normalize().multiplyScalar(.85).add(new THREE.Vector3(0, .35, 0)).normalize();
+    const shade = .7 + .38 * (cpos.y / .75 * .5 + .5);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => v.set(x * size / 2, y * size / 2, 0).applyQuaternion(q).add(cpos).toArray());
+    const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]], U = j => uvs[(j + uvRot) % 4];
+    // front and back (same outward normal on both, so the back never looks dark)
+    for (const order of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) for (const j of order){ pos.push(...corners[j]); nor.push(n.x, n.y, n.z); uv.push(...U(j)); col.push(shade, shade, shade); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+  const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: .4, vertexColors: true, roughness: .8, envMapIntensity: .35 });
+  [c.leaves, c.extraLeaves].filter(Boolean).forEach(m => { m.geometry = geo; m.material = mat; });
+  // --- bark
+  const loader = new THREE.TextureLoader(), done = [];
+  ['', '_n'].forEach((suffix, i) => {
+    if (i && mobile) return;
+    done.push(new Promise(ok => loader.load(`assets/tex/bark${suffix ? suffix : mobile ? '_s' : ''}.jpg`, t => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1.2);
+      if (!i) t.colorSpace = THREE.SRGBColorSpace;
+      const m = c.trunks.material; if (i) m.normalMap = t; else { m.map = t; m.color.setHex(0xffffff); } m.needsUpdate = true; ok();
+    }, undefined, () => ok())));
+  });
+  return Promise.all(done).then(() => c.touch(true));
+}
+
+/* ---------- the town Christmas tree: a real-looking fir ----------
+   Replaces the stacked cones with a trunk, a dark inner core and about two
+   hundred drooping branch sprays (see-through needle cards, crossed in pairs
+   so each branch has some depth), hung with shiny baubles. The star becomes a
+   proper five-pointed one, and the presents get ribbons and bows. */
+function christmasTree(c){
+  const T = c.xmasTree; if (!T) return;
+  const R = rng(1225), { cx, cz } = T, mobile = c.mobile && !c.force;
+  const RAD = y => 52 * (1 - y / 160) + 7;              // matches where the tree's bulbs already hang
+  /* needle spray picture: a twig running left to right, side shoots, short needles */
+  const W = mobile ? 256 : 512, cv = document.createElement('canvas'); cv.width = W; cv.height = W / 2;
+  const g = cv.getContext('2d'); g.scale(W / 512, W / 512); g.lineCap = 'round';
+  const GREENS = ['#173f22', '#1c4a28', '#21552d', '#2a6235', '#2f6c3a'];
+  const twig = (x0, y0, ang, len, w, depth) => {
+    const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
+    g.strokeStyle = '#4a3423'; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    const n = len / 2.2;
+    for (let i = 0; i < n; i++){
+      const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, nl = (depth ? 9 : 13) * (1 - t * .45);
+      for (const side of [-1, 1]){
+        const a = ang + side * (.75 + R() * .35);
+        g.strokeStyle = t > .82 ? '#3f8048' : GREENS[(R() * 5) | 0];   // lighter new growth at the tips
+        g.lineWidth = 1.7; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * nl, y + Math.sin(a) * nl); g.stroke();
+      }
+    }
+    if (depth < 2) for (let i = 1; i < 6; i++){
+      const t = i / 6.5;
+      for (const side of [-1, 1]) twig(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, ang + side * (.55 + R() * .25), len * (.42 - t * .25), w * .55, depth + 1);
+    }
+  };
+  twig(4, 128, 0, 500, 4.5, 0);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  /* branches: tiers of crossed card pairs, drooping a little, normals pointing outwards */
+  const pos = [], nor = [], uv = [], col = [], v = new THREE.Vector3(), q = new THREE.Quaternion();
+  const TIERS = mobile ? 15 : 22;
+  for (let ti = 0; ti < TIERS; ti++){
+    const y = 16 + ti * (146 / (TIERS - 1)), rad = RAD(y), n = Math.max(5, Math.round(rad * (mobile ? .3 : .42))), off = R() * 6.283;
+    for (let b = 0; b < n; b++){
+      const a = off + b / n * 6.283 + (R() - .5) * .25, L = rad * (1.02 + R() * .12) - 1, Wd = Math.max(5, L * .42), droop = .22 + R() * .18 + y / 160 * -.12;
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), nOut = new THREE.Vector3(Math.cos(a), .55, Math.sin(a)).normalize();
+      const shade = .62 + .45 * (ti / TIERS) + (R() - .5) * .08;
+      for (const roll of [0, Math.PI / 2]){
+        // card in its own frame: x along the branch (0..L), z across (±Wd/2); then roll, droop, turn
+        const P = [[0, -Wd / 2], [L, -Wd / 2], [L, Wd / 2], [0, Wd / 2]].map(([x, z]) => v.set(x, 0, z).applyEuler(new THREE.Euler(roll, 0, 0)).applyAxisAngle(new THREE.Vector3(0, 0, 1), -droop).applyAxisAngle(new THREE.Vector3(0, 1, 0), -a).add(new THREE.Vector3(cx + dir.x * 2.5, y, cz + dir.z * 2.5)).toArray());
+        const U = [[0, 0], [1, 0], [1, 1], [0, 1]];
+        for (const order of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) for (const j of order){ pos.push(...P[j]); nor.push(nOut.x, nOut.y, nOut.z); uv.push(...U[j]); col.push(shade, shade, shade); }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const needles = new THREE.MeshStandardMaterial({ map: tex, alphaTest: .35, vertexColors: true, roughness: .85, envMapIntensity: .3 });
+  const branches = new THREE.Mesh(geo, needles); branches.castShadow = branches.receiveShadow = true;
+  const group = new THREE.Group(); group.add(branches);
+  // dark inner core (so you don't see through to the other side) and the trunk
+  const core = new THREE.Mesh(new THREE.ConeGeometry(RAD(14) * .55, 150, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0x0d2414, roughness: 1, side: THREE.DoubleSide }));
+  core.position.set(cx, 14 + 75, cz); group.add(core);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 5.5, 160, 10), c.trunks.material); trunk.position.set(cx, 80, cz); trunk.castShadow = true; group.add(trunk);
+  /* baubles, hanging just under the branch ends */
+  const N = mobile ? 40 : 70, baub = new THREE.InstancedMesh(new THREE.SphereGeometry(2.6, 14, 10), c.reflect(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .85, roughness: .18 })), N);
+  const BC = [0xc8102e, 0xd4a017, 0xc0c4c8, 0x1f4fa8, 0x9e1b32, 0xe5b93c].map(h => new THREE.Color(h)), o = new THREE.Object3D();
+  for (let i = 0; i < N; i++){
+    const y = 22 + R() * 125, a = R() * 6.283, r = RAD(y) * (.78 + R() * .14);
+    o.position.set(cx + Math.cos(a) * r, y - 3, cz + Math.sin(a) * r); o.scale.setScalar(.7 + R() * .6); o.updateMatrix(); baub.setMatrixAt(i, o.matrix); baub.setColorAt(i, BC[i % BC.length]);
+  }
+  baub.castShadow = true; group.add(baub);
+  /* five-pointed star, slowly turning */
+  const sh = new THREE.Shape();
+  for (let i = 0; i < 10; i++){ const r = i % 2 ? 4.2 : 10.5, a = i / 10 * 6.283 + Math.PI / 2; sh[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+  const sg = new THREE.ExtrudeGeometry(sh, { depth: 2.4, bevelEnabled: true, bevelThickness: 1, bevelSize: .8, bevelSegments: 1 }); sg.center();
+  const star = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xffd65a, emissive: 0xffb000, emissiveIntensity: .9, metalness: .4, roughness: .3 }));
+  star.position.set(cx, 166, cz); group.add(star);
+  if (!c.M.reduceMotion) c.HOOKS.update.push(dt => { star.rotation.y += dt * .6; });
+  /* presents: ribbon both ways round, and a bow */
+  const RIB = [0xf4e3b0, 0xffffff, 0xc8102e, 0xf4e3b0];
+  T.presents.forEach((p, i) => {
+    const k = solid(RIB[i % RIB.length]), x = p.position.x, z = p.position.z;
+    [[18.6, 16.6, 3.2], [3.2, 16.6, 18.6]].forEach(([w, h, d]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), k); m.position.set(x, 8, z); group.add(m); });
+    [-1, 1].forEach(s => { const t = new THREE.Mesh(new THREE.TorusGeometry(2.8, .9, 6, 12), k); t.position.set(x + s * 2.6, 18, z); t.rotation.set(0, Math.PI / 2, s * .5); group.add(t); });
+  });
+  function solid(h){ return new THREE.MeshStandardMaterial({ color: h, roughness: .55 }); }
+  T.cones.forEach(m => { m.visible = false; }); T.star.visible = false;
+  c.xmas.add(group);
   c.touch(true);
 }
 
-/* ---------- night glow around lamps, windows and Christmas lights ----------
-   Costs a few extra full-screen passes, so it only runs after dark, and it
-   switches itself off if the device can't keep a smooth frame rate with it. */
-async function glow(c){
+/* ---------- daylight from a real sky ----------
+   A photographed sky (Poly Haven "kloofendal_48d_partly_cloudy", CC0; 512x256,
+   stored as an RGBE PNG, ~300 KB) does two jobs:
+   - its overall light becomes the town's fill light (a light probe), so walls
+     facing open sky are cooler and brighter, walls facing the ground warmer and
+     darker, the way they are outdoors; the flat sky/ground fill is turned down;
+   - shiny things (glass, car paint, water) reflect it instead of a plain gradient.
+   Plus a light haze, so the far edge of town fades into the sky. */
+async function lighting(c){
+  const { scene, renderer, hemi } = c;
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = 'assets/sky/sky_rgbe.png'; });
+  const Wd = img.width, Ht = img.height, cv = document.createElement('canvas'); cv.width = Wd; cv.height = Ht;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, Wd, Ht).data, rgb = new Float32Array(Wd * Ht * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4, j += 3){ const f = Math.pow(2, px[i + 3] - 136); rgb[j] = px[i] * f; rgb[j + 1] = px[i + 1] * f; rgb[j + 2] = px[i + 2] * f; }
+  // reflections: half-float equirect -> prefiltered environment
+  const half = new Uint16Array(Wd * Ht * 4);
+  for (let p = 0; p < Wd * Ht; p++){ const r = (Ht - 1 - Math.floor(p / Wd)) * Wd + p % Wd;   // flip rows: texture rows run bottom-up
+    half[r * 4] = THREE.DataUtils.toHalfFloat(rgb[p * 3]); half[r * 4 + 1] = THREE.DataUtils.toHalfFloat(rgb[p * 3 + 1]); half[r * 4 + 2] = THREE.DataUtils.toHalfFloat(rgb[p * 3 + 2]); half[r * 4 + 3] = 15360; }
+  const eq = new THREE.DataTexture(half, Wd, Ht, THREE.RGBAFormat, THREE.HalfFloatType);
+  eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.LinearSRGBColorSpace; eq.magFilter = eq.minFilter = THREE.LinearFilter; eq.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(renderer), env = pmrem.fromEquirectangular(eq).texture; pmrem.dispose(); eq.dispose();
+  const seen = new Set();
+  scene.traverse(o => { const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; ms.forEach(m => { if (m.envMap === c.ENV && !seen.has(m)){ seen.add(m); m.envMap = env; } }); });
+  // fill light: project the sky onto 9 spherical-harmonic terms
+  const sh = new THREE.SphericalHarmonics3(), basis = new Array(9).fill(0), dir = new THREE.Vector3(), col = new THREE.Color(); let wsum = 0;
+  for (let y = 0; y < Ht; y += 2) for (let x = 0; x < Wd; x += 2){
+    const lat = (.5 - (y + .5) / Ht) * Math.PI, phi = ((x + .5) / Wd - .5) * 2 * Math.PI, w = Math.cos(lat);
+    dir.set(Math.cos(lat) * Math.cos(phi), Math.sin(lat), Math.cos(lat) * Math.sin(phi));
+    THREE.SphericalHarmonics3.getBasisAt(dir, basis);
+    const j = (y * Wd + x) * 3; col.setRGB(Math.min(rgb[j], 8), Math.min(rgb[j + 1], 8), Math.min(rgb[j + 2], 8));
+    for (let k = 0; k < 9; k++){ sh.coefficients[k].x += col.r * basis[k] * w; sh.coefficients[k].y += col.g * basis[k] * w; sh.coefficients[k].z += col.b * basis[k] * w; }
+    wsum += w;
+  }
+  sh.scale(4 * Math.PI / wsum);
+  const probe = new THREE.LightProbe(sh, 0); scene.add(probe);
+  const K = 1.35;
+  const daylight = (lit, day) => { day = Math.max(0, day); probe.intensity = K * Math.pow(day, 1.5); hemi.intensity *= 1 - .72 * day; };
+  daylight(c.lit(), c.day()); c.HOOKS.night.push(daylight);
+  // haze
+  const haze = () => { if (scene.fog){ scene.fog.near = 1250; scene.fog.far = 5400; } };
+  haze(); c.HOOKS.snow.push(haze);
+  c.touch();
+}
+
+/* ---------- post-processing: soft contact shadows by day, glow at night ----------
+   Ambient occlusion (GTAO) darkens creases and corners: where walls meet the
+   ground, under eaves, between buildings. It is the single biggest step towards
+   a photographic look, but it costs an extra pass over the scene, so it runs at
+   half resolution, on computers only, and switches itself off if the frame rate
+   drops below ~30 fps. The night glow (bloom) works as before and is the second
+   thing dropped on a slow device. */
+async function post(c){
   const { renderer, scene, camera, HOOKS } = c;
-  const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = await import('three/addons/postprocessing/bloom.min.js');
+  const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass, GTAOPass } = await import('three/addons/postprocessing/post.min.js');
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  let ao = null;
+  if (!c.mobile || c.force){
+    ao = new GTAOPass(scene, camera, size.x >> 1, size.y >> 1, undefined,
+      { radius: 30, distanceExponent: 1, thickness: 16, scale: 2.2, samples: 12, distanceFallOff: 1, screenSpaceRadius: false },
+      { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+    ao.blendIntensity = 1;
+    const setSize = ao.setSize.bind(ao); ao.setSize = (w, h) => setSize(w >> 1, h >> 1);   // half resolution
+    // leaf cards, sprites and see-through decals would cast square smudges: leave them out of the AO pass
+    const base = ao._overrideVisibility.bind(ao);
+    ao._overrideVisibility = () => { base(); scene.traverse(o => { if (o.visible && (o.isSprite || (o.material && (o.material.alphaTest > 0 || o.material.transparent)))){ o.visible = false; ao._visibilityCache.push(o); } }); };
+    composer.addPass(ao);
+    if (window.Portfolio3D) window.Portfolio3D.ao = ao;      // handy for checking it from the console
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), .4, .45, 1.02);
-  composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new OutputPass());
-  let enabled = true, frames = 0, total = 0;
+  composer.addPass(bloom); composer.addPass(new OutputPass());
   const bright = on => {                          // lights go brighter than white so the glow has something to pick up
     c.xmasBulbs.forEach(m => m.material.color.setScalar(on ? 2.6 : 1));
     c.lampHeads.material.color.setHex(0xffe6a8).multiplyScalar(on ? 1.8 : 1);
   };
-  HOOKS.resize = () => { if (!enabled) return; renderer.getDrawingBufferSize(size); composer.setSize(size.x, size.y); };
-  let wasOn = false;
+  HOOKS.resize = () => { renderer.getDrawingBufferSize(size); composer.setSize(size.x, size.y); };
+  let glowOn = true, wasGlow = false, frames = 0, total = 0;
   HOOKS.render = dt => {
-    const lit = c.lit(), on = enabled && lit > .05;
-    if (on !== wasOn){ wasOn = on; bright(on); }
-    if (!on) return renderer.render(scene, camera);
-    bloom.strength = .42 * lit;
+    const lit = c.lit(), g = glowOn && lit > .05;
+    if (g !== wasGlow){ wasGlow = g; bright(g); }
+    bloom.enabled = g; bloom.strength = .42 * lit;
+    if (!g && !(ao && ao.enabled)) return renderer.render(scene, camera);
     composer.render(dt);
-    if (!c.force && frames < 50 && dt > 0 && dt < .5){
-      total += dt; frames++;
-      if (frames === 50 && total / 50 > .034){ enabled = false; bright(false); wasOn = false; composer.dispose(); rt.dispose(); HOOKS.render = null; c.touch(); }   // under ~30 fps: not worth it
-    }
+    if (c.force || !(dt > 0 && dt < .5)) return;
+    total += dt; frames++;
+    if (frames < 50) return;
+    const slow = total / frames > .034; frames = 0; total = 0;
+    if (!slow) return;
+    if (ao && ao.enabled) ao.enabled = false;            // first drop the contact shadows...
+    else if (glowOn && g){ glowOn = false; bright(false); wasGlow = false; }   // ...then the glow
+    c.touch();
   };
   c.touch();
 }

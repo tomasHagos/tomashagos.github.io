@@ -28,6 +28,8 @@ const SIDING = [0xf1e9d6, 0xd3dccd, 0xcfd9e1, 0xf5f4ef, 0xf0e2b8, 0xdedad2, 0xe6
 const BRICK = [0xffffff, 0xf0e4dc, 0xe2d6cc].map(c => new THREE.Color(c));
 const ROOF = [0xa8a6a3, 0x8e8c89, 0xa2876f, 0x7f858d, 0xb09a86, 0x9a9792].map(c => new THREE.Color(c));
 const DOOR = [0x5b2f22, 0x24384f, 0x2e4a33, 0x6e1f24, 0x3b3b3b].map(c => new THREE.Color(c));
+const GUTTER = [0xf2f0ea, 0xf2f0ea, 0x5d4a3a, 0x8b8f93].map(c => new THREE.Color(c));
+const MAILBOX = [0x1e1e1e, 0x1e1e1e, 0x5c6066, 0x2b3f2e].map(c => new THREE.Color(c));
 
 export function createHouses(scene, M, { X, Z, TEX, CURB }){
   const { XS, YS } = M;
@@ -111,6 +113,8 @@ export function createHouses(scene, M, { X, Z, TEX, CURB }){
       [-6, 6].forEach(o => boxAt('trim', 1.1, 15.8, 1.1, doorX + o, F + .4, front + 6.6, houseM));
     }
     const winY = F + wallH * (twoStorey ? .28 : .52);
+    const shutters = !brick && i % 5 !== 2;
+    const shutter = (wx, wy, w, h) => [-1, 1].forEach(s => boxAt('door', 3.2, h + 1.6, .5, wx + s * (w / 2 + 2.9), wy - h / 2 - .8, front + .35, houseM, { color: DOOR[(i + 2) % DOOR.length] }));
     const toEdge = d[side] - CURB - deep / 2 - 6.4;
     if (base) lots.push({ m: houseM.clone(), Wd, Dp, F, wallH, garage, porch, doorX, front, toEdge, i, side, rot, cx, cy });
     if (base && garage) boxAt('garage', Wd * .38, 13.5, .7, Wd * .22, F, front + .1, houseM, { uv: true });
@@ -119,9 +123,30 @@ export function createHouses(scene, M, { X, Z, TEX, CURB }){
       boxAt('trim', Wd * .38 + 2, 1.2, 1.2, Wd * .22, F + 13.8, front + .3, houseM);
       windowAt(houseM, -Wd * .05, winY, 0, front, 8, 7);
     } else {
-      [-Wd * .3, Wd * .3].forEach(wx => { if (Math.abs(wx - doorX) > 9) windowAt(houseM, wx, winY, 0, front, 9, 8); });
+      [-Wd * .3, Wd * .3].forEach(wx => { if (Math.abs(wx - doorX) > 9){ windowAt(houseM, wx, winY, 0, front, 9, 8); if (shutters && Math.abs(wx - doorX) > 14) shutter(wx, winY, 9, 8); } });
     }
-    if (twoStorey) [-Wd * .3, 0, Wd * .3].forEach(wx => windowAt(houseM, wx, F + wallH * .72, 0, front, 8, 7));
+    if (twoStorey) [-Wd * .3, 0, Wd * .3].forEach(wx => { windowAt(houseM, wx, F + wallH * .72, 0, front, 8, 7); if (shutters && wx) shutter(wx, F + wallH * .72, 8, 7); });
+    // roof edge: fascia board, gutter, and a downspout down each front corner
+    { const eY = F + wallH, ov = 4, gc = GUTTER[i % GUTTER.length];
+      [1, -1].forEach(sz => {
+        boxAt('trim', Wd + ov * 2 + .4, 1.7, .5, 0, eY - 1.6, sz * (Dp / 2 + ov + .25), houseM);
+        boxAt('gutter', Wd + ov * 2, 1.4, 1.6, 0, eY - 3, sz * (Dp / 2 + ov + .9), houseM, { color: gc });
+      });
+      [-1, 1].forEach(sx => {
+        const x = sx * (Wd / 2 - 2.4);
+        boxAt('gutter', 1.1, 1.1, ov + .6, x, eY - 4.1, Dp / 2 + ov / 2 + .9, houseM, { color: gc });   // elbow back to the wall
+        boxAt('gutter', 1.1, eY - 4.1, 1.1, x, .3, Dp / 2 + .8, houseM, { color: gc });
+      });
+    }
+    // porch light beside the door (glows at night with the windows), and a mailbox by the sidewalk
+    const lampX = doorX + (garage ? -5.6 : 5.6);
+    boxAt('trim', 2, 3.2, .9, lampX, F + 9, front + .2, houseM);
+    boxAt('glass', 1.3, 2.2, 1.2, lampX, F + 9.5, front + .4, houseM);
+    if (toEdge > 8){
+      const mz = front + 6.4 + toEdge - 3;
+      boxAt('trim', .9, 6.2, .9, doorX + 5, 0, mz, houseM);
+      boxAt('door', 2.8, 2.6, 4.6, doorX + 5, 6.2, mz, houseM, { color: MAILBOX[i % MAILBOX.length] });
+    }
     // back and sides
     [-Wd * .25, Wd * .25].forEach(wx => windowAt(houseM, wx, winY, Math.PI, Dp / 2, 8, 7));
     windowAt(houseM, 0, winY, Math.PI / 2, Wd / 2, 8, 7);
@@ -150,6 +175,7 @@ export function createHouses(scene, M, { X, Z, TEX, CURB }){
     concrete: texturedMaterial(TEX.concrete),
     garage: texturedMaterial(TEX.garage, { roughness: .6 }),
     cap: new THREE.MeshStandardMaterial({ color: 0x77736e, roughness: .8 }),
+    gutter: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .45, metalness: .2 }),
   };
   MATS.chimney = MATS.brick;
   [MATS.siding, MATS.brick, MATS.roof, MATS.found, MATS.concrete, MATS.garage].forEach(m => {
@@ -171,11 +197,12 @@ export function createHouses(scene, M, { X, Z, TEX, CURB }){
   } };
   build(0); flush();
 
-  const roofMap = MATS.roof.map, snowMap = TEX.snow.map.clone(); snowMap.repeat.set(1 / 30, 1 / 30); snowMap.needsUpdate = true;
+  let roofMap = MATS.roof.map; const snowMap = TEX.snow.map.clone(); snowMap.repeat.set(1 / 30, 1 / 30); snowMap.needsUpdate = true;
   return {
     meshes, glass, lots, mats: MATS,
     finish(){ build(1); flush(); },      // the detail pass calls this once the town is on screen
     setSnow(on){
+      if (MATS.roof.map !== snowMap) roofMap = MATS.roof.map;      // the roof texture may have been upgraded since (detail pass)
       MATS.roof.map = on ? snowMap : roofMap;
       MATS.roof.vertexColors = !on;
       MATS.roof.color.setHex(on ? 0xf4f7fa : 0xffffff);

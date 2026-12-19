@@ -104,12 +104,12 @@ export function placeStages(c, add){
     const type = kit.TYPES[carN % kit.TYPES.length], geo = kit.GEO[type], col = CAR_COLOURS[(carN * 7 + 3) % CAR_COLOURS.length]; carN++;
     const m = new THREE.Matrix4().makeRotationY(heading).setPosition(X(mx), 1.25, Z(my));
     put('carPaint', geo.body.clone().applyMatrix4(m), col); put('carGlass', geo.glass.clone().applyMatrix4(m));
-    parked.push(m);
+    parked.push({ m, type });
   };
   const flushWheels = () => {
     if (!parked.length) return;
     const tyres = new THREE.InstancedMesh(kit.tyreGeo, kit.tyreMat, parked.length * 4), rims = new THREE.InstancedMesh(kit.rimGeo, kit.rimMat, parked.length * 4), m = new THREE.Matrix4();
-    parked.forEach((cm, i) => kit.wheelMatrices.forEach((w, j) => { m.multiplyMatrices(cm, w); tyres.setMatrixAt(i * 4 + j, m); rims.setMatrixAt(i * 4 + j, m); }));
+    parked.forEach((cm, i) => kit.wheels[cm.type].forEach((w, j) => { m.multiplyMatrices(cm.m, w); tyres.setMatrixAt(i * 4 + j, m); rims.setMatrixAt(i * 4 + j, m); }));
     parked.length = 0;
     const g = new THREE.Group(); g.add(tyres, rims); return add(g);
   };
