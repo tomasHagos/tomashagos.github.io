@@ -1,10 +1,14 @@
 /*
  * Cars and pedestrians for the 3D town (used by three3d.js).
  *
- * Cars drive in the right-hand lane, pick a random way at each intersection
- * (never a U-turn), brake for the car ahead and for the cyclist, and take
- * turns at intersections: one car owns a crossing at a time, and a car that
- * has waited too long goes anyway so nothing can lock up.
+ * Cars drive in the right-hand lane and choose their next turn a block ahead
+ * (never a U-turn). Each keeps a gap of about 1.5 m behind the car in front,
+ * measured bumper to bumper with each car's real length. Crossings are
+ * reserved: a car only enters one when it is free AND there is room on the
+ * road it is turning into for its whole length, so no car ever stops inside a
+ * crossing and nothing can lock up; it hands the crossing back once its rear
+ * bumper is out. Cars also stop for the cyclist, including when he is about
+ * to cross in front of them.
  * People walk loops on the sidewalk around each block.
  *
  * All positions here are in map units (the same x/y as app.js); X() and Z()
@@ -59,7 +63,10 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
     const blob = new THREE.Mesh(blobGeo, blobMat); blob.rotation.x = -Math.PI / 2; blob.position.set(2, .5, 2); g.add(blob);
     scene.add(g);
     const [a, b] = e;
-    const car = { from: a, to: b, len: Math.hypot(b.x - a.x, b.y - a.y), t: rand(60, 380), speed: 0, max: rand(70, 100), wait: 0, g, x: 0, y: 0, dx: 0, dy: 0, yaw: null };
+    const type = kit.TYPES[k % kit.TYPES.length], geo = kit.GEO[type], len = Math.hypot(b.x - a.x, b.y - a.y);
+    const car = { from: a, to: b, next: null, len, t: rand(70, len - 110), speed: 0, max: rand(70, 100), wait: 0, g, x: 0, y: 0, dx: 0, dy: 0, yaw: null,
+      front: geo.front, rear: -geo.back, hw: geo.half };   // size in map units, from the car's centre
+    car.next = pickNext(car.from, car.to);
     place(car); car.g.position.set(X(car.x), 3.2, Z(car.y));
     cars.push(car);
   }
@@ -72,41 +79,82 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
     c.x = c.from.x + c.dx * c.t - c.dy * LANE;
     c.y = c.from.y + c.dy * c.t + c.dx * LANE;
   }
+  // where to go after reaching `to` (coming from `from`): never back, straight a bit more often
+  function pickNext(from, to, avoid){
+    let options = neighbours(to).filter(n => n !== from && n !== avoid);
+    if (!options.length) options = neighbours(to).filter(n => n !== from);
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const straight = options.find(n => (n.x - to.x) * dx + (n.y - to.y) * dy > 0);
+    return straight && Math.random() < .45 ? straight : pick(options);
+  }
   function nextEdge(c){
-    const options = neighbours(c.to).filter(n => n !== c.from);
-    // go straight a bit more often than turning
-    const straight = options.find(n => (n.x - c.to.x) * c.dx + (n.y - c.to.y) * c.dy > 0);
-    const next = straight && Math.random() < .45 ? straight : pick(options);
-    c.from = c.to; c.to = next;
-    c.len = Math.hypot(next.x - c.from.x, next.y - c.from.y);
+    c.from = c.to; c.to = c.next;
+    c.len = Math.hypot(c.to.x - c.from.x, c.to.y - c.from.y);
+    c.next = pickNext(c.from, c.to);
   }
 
+  const GAP = 9, SOFT = 40;                 // stop ~1.5 m short; ease off over ~7 m before that
+  const BOX = 30;                           // a crossing reaches this far from its centre
+  const ease = gap => Math.max(0, Math.min(1, (gap - GAP) / SOFT));
+  const key = (a, b) => a.i + ',' + a.j + '>' + b.i + ',' + b.j;
+
   function updateCars(dt, rider){
+    // cars on each road, front-most first
+    const lanes = new Map();
+    for (const c of cars){ const k = key(c.from, c.to); if (!lanes.has(k)) lanes.set(k, []); lanes.get(k).push(c); }
+    lanes.forEach(l => l.sort((p, q) => q.t - p.t));
+    const lastOn = (a, b) => { const l = lanes.get(key(a, b)); return l && l.length ? l[l.length - 1] : null; };
+    // the bike, where it is drawn (weave included), plus where it will be over the next second
+    let bike = null;
+    if (rider){
+      const a = (rider.ang || 0) * Math.PI / 180, hx = Math.cos(a), hy = Math.sin(a);
+      bike = [[rider.x, rider.y], [rider.x + hx * 7, rider.y + hy * 7], [rider.x - hx * 7, rider.y - hy * 7]];
+      if (rider.riding) for (let d = 12; d <= 60; d += 6) bike.push([rider.x + hx * d, rider.y + hy * d]);
+    }
+    // crossings the bike is at or about to ride through: no car starts across those
+    const bikeAt = new Set(rider && rider.riding ? nodes.filter(n => Math.hypot(n.x - rider.x, n.y - rider.y) < 120) : []);
     for (const c of cars){
-      let v = c.max;
-      // keep a gap to anything ahead in the same lane: other cars and the cyclist
-      for (const o of cars){
-        if (o === c) continue;
-        const rx = o.x - c.x, ry = o.y - c.y, along = rx * c.dx + ry * c.dy, lat = -rx * c.dy + ry * c.dx;
-        if (along > 0 && along < 60 && Math.abs(lat) < 9 && o.dx * c.dx + o.dy * c.dy > .5) v = Math.min(v, Math.max(0, (along - 32) / 28) * c.max);
+      let v = c.max; c.why = '';
+      const lane = lanes.get(key(c.from, c.to)), idx = lane.indexOf(c), toGo = c.len - c.t;
+      const slow = (gap, why) => { const w = ease(gap) * c.max; if (w < v){ v = w; c.why = why; } };
+      if (idx > 0){
+        const o = lane[idx - 1];                                   // the car in front on this road
+        slow((o.t - o.rear) - (c.t + c.front), 'car');
+      } else if (c.to.owner !== c){
+        // front of the queue: take the crossing if it's free and there's room for us beyond it
+        const last = lastOn(c.to, c.next), room = last ? last.t - last.rear : Infinity;
+        const fits = room > BOX + c.front + c.rear + GAP + 4;
+        if (toGo < 80 && !c.to.owner && fits && !bikeAt.has(c.to)){ c.to.owner = c; c.wait = 0; }
+        else {
+          slow((c.len - BOX) - (c.t + c.front), 'crossing');       // wait at the line
+          if (toGo < BOX + c.front + GAP + 6){
+            c.wait += dt;
+            if (c.wait > 5 && !fits){ c.next = pickNext(c.from, c.to, c.next); c.wait = 3; }   // that road is full: try another way
+          }
+        }
       }
-      if (rider){
-        const rx = rider.x - c.x, ry = rider.y - c.y, along = rx * c.dx + ry * c.dy, lat = -rx * c.dy + ry * c.dx;
-        if (along > 0 && along < 50 && Math.abs(lat) < 10) v = Math.min(v, Math.max(0, (along - 24) / 26) * c.max);
+      if (c.to.owner === c && idx === 0){
+        const last = lastOn(c.to, c.next);                          // the car we'll follow once round the corner
+        if (last) slow(toGo + (last.t - last.rear) - c.front, 'car');
       }
-      // intersections: one car at a time; give up waiting after 2.5 s
-      const toGo = c.len - c.t;
-      if (toGo < 52){
-        if (c.to.owner && c.to.owner !== c && c.wait < 2.5){ v = Math.min(v, Math.max(0, (toGo - 38) / 14) * c.max); if (toGo < 42) c.wait += dt; }
-        else if (!c.to.owner) c.to.owner = c;
+      if (c.from.owner === c && c.t - c.rear > BOX) c.from.owner = null;   // rear bumper is out of the crossing
+      if (bike){
+        // the bike, in any direction: a strip as wide as the car ahead of its bumper
+        // a car already out in a crossing clears it rather than stopping in the bike's way, so it only reacts to the bike itself
+        const committed = c.to.owner === c && c.t + c.front > c.len - BOX;
+        let gap = Infinity;
+        for (const [px, py] of (committed ? bike.slice(0, 3) : bike)){
+          const rx = px - c.x, ry = py - c.y, along = rx * c.dx + ry * c.dy, lat = -rx * c.dy + ry * c.dx;
+          if (along > 0 && along < 110 && Math.abs(lat) < c.hw + 3) gap = Math.min(gap, along - c.front);
+        }
+        if (gap < Infinity) slow(gap - 2, 'bike');
       }
-      if (c.from.owner === c && c.t > 42) c.from.owner = null;
       // accelerate gently, brake hard
-      c.speed += Math.max(-260 * dt, Math.min(110 * dt, v - c.speed));
+      c.speed += Math.max(-320 * dt, Math.min(110 * dt, v - c.speed));
       c.t += c.speed * dt;
       if (c.t >= c.len){
-        c.t -= c.len; c.wait = 0;
-        nextEdge(c);
+        if (c.to.owner !== c) c.t = c.len - .01;                     // never enter a crossing without it
+        else { c.t -= c.len; c.wait = 0; nextEdge(c); }
       }
       place(c);
       // smooth the mesh toward the lane position so turns become curves
@@ -120,7 +168,7 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
       c.g.rotation.y = c.yaw;
     }
     // release crossings whose owner has wandered off (e.g. after a long wait)
-    for (const n of nodes) if (n.owner && Math.hypot(n.owner.x - n.x, n.owner.y - n.y) > 70) n.owner = null;
+    for (const n of nodes) if (n.owner && n.owner.from !== n && n.owner.to !== n) n.owner = null;   // safety net
   }
 
   /* ---------- pedestrians ---------- */
@@ -166,12 +214,13 @@ export function createTraffic(scene, M, { X, Z, mobile, reflect }){
   function weaveFor(r){
     if (!r.riding) return 0;
     const a = r.ang * Math.PI / 180, hx = Math.cos(a), hy = Math.sin(a);
-    let need = 0;
+    let need = 0, leftBusy = false;
     for (const c of cars){
       const rx = c.x - r.x, ry = c.y - r.y, along = rx * hx + ry * hy, lat = -rx * hy + ry * hx;
       if (along > -22 && along < 110 && Math.abs(lat) < 12) need = Math.max(need, 19);
+      if (along > -40 && along < 110 && lat < -6 && lat > -34) leftBusy = true;   // something in the lane he'd swing into
     }
-    return need;
+    return leftBusy ? 0 : need;                     // if he can't swing out, the cars wait for him instead
   }
 
   return {
